@@ -7,6 +7,7 @@ import app.geckopresence.host.core.GatewayEnvelope
 import app.geckopresence.host.core.GatewayJsonNull
 import app.geckopresence.host.core.GatewayCloseCodePolicy
 import app.geckopresence.host.core.GatewayCloseDisposition
+import app.geckopresence.host.core.GatewayConnectionStatePolicy
 import app.geckopresence.host.core.GatewayInvalidSessionPolicy
 import app.geckopresence.host.core.PresenceActivity
 import io.ktor.client.HttpClient
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -35,6 +37,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
@@ -86,6 +89,7 @@ class DiscordGatewayPublisher(
     private var pendingRevision = 0L
     private var lastSentRevision = -1L
     private var lastPresenceUpdateAt = 0L
+    private var connectionGeneration = 0L
 
     init {
         scope.launch {
@@ -101,16 +105,40 @@ class DiscordGatewayPublisher(
             emitState(STATE_ERROR, "Stored Discord session is invalid. Sign in again from Settings.")
             return
         }
-        if (connectionJob?.isActive == true) {
-            emitState(if (isReady) STATE_CONNECTED else STATE_CONNECTING, if (isReady) "Discord Gateway is already connected" else "Discord Gateway connection is already starting")
-            return
+        val decision = synchronized(stateLock) {
+            val decision = GatewayConnectionStatePolicy.connectDecision(
+                // A cancelling job still owns the teardown; wait for it instead of starting a second loop.
+                connectionActive = connectionJob?.isCompleted == false,
+                disconnectPending = userRequestedDisconnect,
+            )
+            if (decision != GatewayConnectionStatePolicy.ConnectDecision.ALREADY_ACTIVE) {
+                // A newer connect supersedes any teardown that is still in flight.
+                connectionGeneration += 1
+                userRequestedDisconnect = false
+                activeToken = token
+                sessionId = null
+                resumeGatewayUrl = null
+                lastSequence = null
+            }
+            if (decision == GatewayConnectionStatePolicy.ConnectDecision.START) {
+                connectionJob = scope.launch { connectionLoop(connectionGeneration) }
+            }
+            emitState(
+                when {
+                    decision == GatewayConnectionStatePolicy.ConnectDecision.ALREADY_ACTIVE && isReady -> STATE_CONNECTED
+                    decision == GatewayConnectionStatePolicy.ConnectDecision.ALREADY_ACTIVE -> STATE_CONNECTING
+                    else -> STATE_CONNECTING
+                },
+                when {
+                    decision == GatewayConnectionStatePolicy.ConnectDecision.ALREADY_ACTIVE && isReady -> "Discord Gateway is already connected"
+                    decision == GatewayConnectionStatePolicy.ConnectDecision.ALREADY_ACTIVE -> "Discord Gateway connection is already starting"
+                    else -> "Connecting to Discord Gateway"
+                },
+            )
+            decision
         }
-
-        userRequestedDisconnect = false
-        activeToken = token
-        clearResumeState()
-        emitState(STATE_CONNECTING, "Connecting to Discord Gateway")
-        connectionJob = scope.launch { connectionLoop() }
+        // SUPERSEDE_PENDING_DISCONNECT: the in-flight teardown restarts the loop once the old job has fully completed.
+        if (decision == GatewayConnectionStatePolicy.ConnectDecision.ALREADY_ACTIVE) return
     }
 
     fun publish(activity: PresenceActivity?, status: String = "online") {
@@ -125,21 +153,40 @@ class DiscordGatewayPublisher(
 
     fun disconnect() {
         if (userRequestedDisconnect && connectionJob?.isActive != true) return
-        userRequestedDisconnect = true
+        var jobAtRequest: Job? = null
+        var socketAtRequest: DefaultClientWebSocketSession? = null
+        var generationAtRequest = 0L
+        synchronized(stateLock) {
+            userRequestedDisconnect = true
+            jobAtRequest = connectionJob
+            socketAtRequest = socket
+            generationAtRequest = connectionGeneration
+        }
         scope.launch {
             try {
                 runCatching {
-                    socket?.close(CloseReason(CloseReason.Codes.NORMAL, "User disconnected"))
+                    socketAtRequest?.close(CloseReason(CloseReason.Codes.NORMAL, "User disconnected"))
                 }
-                connectionJob?.cancelAndJoin()
+                jobAtRequest?.cancelAndJoin()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 // Disconnect is best-effort; never include protocol or credential data in diagnostics.
             } finally {
-                resetConnectionState(clearSession = true)
-                activeToken = null
-                emitState(STATE_DISCONNECTED, "Discord Gateway disconnected; local sources remain available")
+                val applied = synchronized(stateLock) {
+                    if (!GatewayConnectionStatePolicy.shouldApplyTeardown(generationAtRequest, connectionGeneration)) {
+                        false
+                    } else {
+                        resetConnectionState(clearSession = true)
+                        activeToken = null
+                        emitState(STATE_DISCONNECTED, "Discord Gateway disconnected; local sources remain available")
+                        true
+                    }
+                }
+                if (!applied) {
+                    // A newer connect superseded this teardown; hand the loop back to it.
+                    restartConnectionIfRequested(generationAtRequest)
+                }
             }
         }
     }
@@ -160,20 +207,29 @@ class DiscordGatewayPublisher(
         }
     }
 
-    private suspend fun connectionLoop() {
+    private suspend fun connectionLoop(generation: Long) {
         var retryDelayMs = 1_000L
         var reconnectDelayOverride: Long? = null
 
-        while (currentCoroutineContext().isActive && !userRequestedDisconnect) {
-            val token = activeToken ?: break
-            val resumable = hasResumeState()
-            val targetUrl = if (resumable) resumeGatewayUrl!! else DiscordGatewayProtocol.GATEWAY_URL
-            emitState(if (retryDelayMs == 1_000L && !resumable) STATE_CONNECTING else STATE_RECONNECTING,
+        while (currentCoroutineContext().isActive) {
+            val (token, targetUrl) = synchronized(stateLock) {
+                if (connectionGeneration != generation || userRequestedDisconnect) return@connectionLoop
+                val currentToken = activeToken ?: return@connectionLoop
+                val resumableUrl = if (!sessionId.isNullOrBlank() && !resumeGatewayUrl.isNullOrBlank() && lastSequence != null) {
+                    resumeGatewayUrl
+                } else {
+                    null
+                }
+                currentToken to (resumableUrl ?: DiscordGatewayProtocol.GATEWAY_URL)
+            }
+            val resumable = targetUrl != DiscordGatewayProtocol.GATEWAY_URL
+            emitState(generation, if (retryDelayMs == 1_000L && !resumable) STATE_CONNECTING else STATE_RECONNECTING,
                 if (resumable) "Resuming Discord Gateway session" else "Opening Discord Gateway connection")
 
             var receivedCloseCode: Int? = null
             var localHeartbeat: Job? = null
             var helloTimeoutJob: Job? = null
+            var activeSocket: DefaultClientWebSocketSession? = null
             try {
                 val currentSocket = withTimeout(CONNECTION_TIMEOUT_MS) {
                     client.webSocketSession(urlString = targetUrl) {
@@ -183,10 +239,24 @@ class DiscordGatewayPublisher(
                         header("Pragma", "no-cache")
                     }
                 }
-                currentSocket.maxFrameSize = MAX_GATEWAY_FRAME_BYTES
-                socket = currentSocket
-                isReady = false
-                awaitingHeartbeatAck.set(false)
+                activeSocket = currentSocket
+                val ownsSocket = synchronized(stateLock) {
+                    if (connectionGeneration != generation || userRequestedDisconnect) {
+                        false
+                    } else {
+                        currentSocket.maxFrameSize = MAX_GATEWAY_FRAME_BYTES
+                        socket = currentSocket
+                        isReady = false
+                        awaitingHeartbeatAck.set(false)
+                        true
+                    }
+                }
+                if (!ownsSocket) {
+                    withContext(NonCancellable) {
+                        runCatching { currentSocket.close(CloseReason(GATEWAY_RECONNECT_CLOSE_CODE, "Gateway connection superseded")) }
+                    }
+                    return
+                }
                 var handshakeSent = false
                 val helloReceived = CompletableDeferred<Unit>()
                 helloTimeoutJob = scope.launch {
@@ -237,22 +307,21 @@ class DiscordGatewayPublisher(
                                 requestReconnect(currentSocket, "Invalid heartbeat interval")
                                 continue
                             }
-                            emitState(STATE_IDENTIFYING, "Discord Gateway handshake started")
-                            val envelope = if (resumable) {
-                                val id = synchronized(stateLock) { sessionId }
-                                val sequence = synchronized(stateLock) { lastSequence }
-                                if (id != null && sequence != null) {
+                            emitState(generation, STATE_IDENTIFYING, "Discord Gateway handshake started")
+                            val envelope = synchronized(stateLock) {
+                                if (connectionGeneration != generation) return
+                                val id = sessionId
+                                val sequence = lastSequence
+                                if (resumable && !id.isNullOrBlank() && sequence != null) {
                                     DiscordGatewayProtocol.resume(token, id, sequence)
                                 } else {
                                     DiscordGatewayProtocol.identify(token, "Android", Build.DEVICE)
                                 }
-                            } else {
-                                DiscordGatewayProtocol.identify(token, "Android", Build.DEVICE)
                             }
                             sendEnvelope(envelope, currentSocket)
                             handshakeSent = true
                             // Do not let the heartbeat coroutine race ahead of IDENTIFY/RESUME.
-                            localHeartbeat = startHeartbeat(currentSocket, heartbeatInterval)
+                            localHeartbeat = startHeartbeat(generation, currentSocket, heartbeatInterval)
                             heartbeatJob = localHeartbeat
                         }
 
@@ -265,25 +334,27 @@ class DiscordGatewayPublisher(
                                     val newSessionId = ready?.stringOrDefault("session_id")?.takeIf { it.isNotBlank() }
                                     val newResumeUrl = safeResumeUrl(ready?.stringOrDefault("resume_gateway_url"))
                                     synchronized(stateLock) {
+                                        if (connectionGeneration != generation) return
                                         if (newSessionId != null) sessionId = newSessionId
                                         if (newResumeUrl != null) resumeGatewayUrl = newResumeUrl
+                                        isReady = true
+                                        // A fresh Identify starts a new remote session; force the latest
+                                        // activity to be replayed even if it was sent before reconnect.
+                                        resetPresenceReplayState()
                                     }
-                                    isReady = true
-                                    // A fresh Identify starts a new remote session; force the latest
-                                    // activity to be replayed even if it was sent before reconnect.
-                                    lastSentRevision = -1L
-                                    lastPresenceUpdateAt = 0L
                                     retryDelayMs = 1_000L
-                                    emitState(STATE_CONNECTED, "Discord Gateway connected")
+                                    emitState(generation, STATE_CONNECTED, "Discord Gateway connected")
                                     updateEvents.trySend(Unit)
                                 }
                                 "RESUMED" -> {
-                                    isReady = true
-                                    // Replay the latest snapshot after session resume.
-                                    lastSentRevision = -1L
-                                    lastPresenceUpdateAt = 0L
+                                    synchronized(stateLock) {
+                                        if (connectionGeneration != generation) return
+                                        isReady = true
+                                        // Replay the latest snapshot after session resume.
+                                        resetPresenceReplayState()
+                                    }
                                     retryDelayMs = 1_000L
-                                    emitState(STATE_CONNECTED, "Discord Gateway session resumed")
+                                    emitState(generation, STATE_CONNECTED, "Discord Gateway session resumed")
                                     updateEvents.trySend(Unit)
                                 }
                             }
@@ -305,7 +376,9 @@ class DiscordGatewayPublisher(
                             reconnectDelayOverride = GatewayInvalidSessionPolicy.sampleRetryDelay { from, until ->
                                 Random.nextLong(from, until)
                             }
-                            if (!resumableSession) clearResumeState()
+                            if (!resumableSession) synchronized(stateLock) {
+                                if (connectionGeneration == generation) clearResumeState()
+                            }
                             requestReconnect(currentSocket, "Gateway session invalidated")
                         }
                     }
@@ -313,71 +386,99 @@ class DiscordGatewayPublisher(
                 receivedCloseCode = currentSocket.closeReason.await()?.code?.toInt()
                 onDiagnostic("Gateway socket closed code=${receivedCloseCode ?: "unknown"}")
             } catch (_: TimeoutCancellationException) {
-                runCatching { socket?.close(CloseReason(GATEWAY_RECONNECT_CLOSE_CODE, "Gateway connection timed out")) }
-                emitState(STATE_RECONNECTING, "Gateway connection timed out")
+                closeSocketQuietly(activeSocket, "Gateway connection timed out")
+                emitState(generation, STATE_RECONNECTING, "Gateway connection timed out")
             } catch (cancelled: CancellationException) {
+                closeSocketQuietly(activeSocket, "Gateway connection closed")
                 throw cancelled
             } catch (exception: Exception) {
                 // Close a half-open socket before the next retry; never include exception details.
-                runCatching {
-                    socket?.close(CloseReason(GATEWAY_RECONNECT_CLOSE_CODE, "Gateway connection interrupted"))
-                }
-                emitState(STATE_RECONNECTING, "Gateway connection interrupted (${exception.javaClass.simpleName})")
+                closeSocketQuietly(activeSocket, "Gateway connection interrupted")
+                emitState(generation, STATE_RECONNECTING, "Gateway connection interrupted (${exception.javaClass.simpleName})")
             } finally {
                 helloTimeoutJob?.cancel()
                 localHeartbeat?.cancel()
                 if (heartbeatJob === localHeartbeat) heartbeatJob = null
-                socket = null
-                isReady = false
-                awaitingHeartbeatAck.set(false)
+                val ownedSocket = synchronized(stateLock) {
+                    val owns = socket === activeSocket
+                    if (owns) {
+                        socket = null
+                        isReady = false
+                    }
+                    owns
+                }
+                if (ownedSocket) awaitingHeartbeatAck.set(false)
             }
 
-            if (userRequestedDisconnect || !currentCoroutineContext().isActive) break
+            if (!isLoopCurrent(generation) || !currentCoroutineContext().isActive) break
 
             when (GatewayCloseCodePolicy.disposition(receivedCloseCode)) {
                 GatewayCloseDisposition.AUTHENTICATION_REJECTED -> {
+                    if (!isLoopCurrent(generation)) return
                     activeToken = null
-                    clearResumeState()
+                    synchronized(stateLock) { clearResumeState() }
                     runCatching { onSessionRejected() }
-                    emitState(STATE_ERROR, "Discord rejected the saved session. Sign in again from Settings.")
+                    emitState(generation, STATE_ERROR, "Discord rejected the saved session. Sign in again from Settings.")
                     return
                 }
-                GatewayCloseDisposition.RETRY_WITH_NEW_SESSION -> clearResumeState()
+                GatewayCloseDisposition.RETRY_WITH_NEW_SESSION -> synchronized(stateLock) { clearResumeState() }
                 GatewayCloseDisposition.BACKOFF -> reconnectDelayOverride = RATE_LIMIT_BACKOFF_MS
                 GatewayCloseDisposition.TOO_MANY_ACCOUNT_SESSIONS -> {
-                    clearResumeState()
+                    if (!isLoopCurrent(generation)) return
+                    synchronized(stateLock) { clearResumeState() }
                     emitState(
+                        generation,
                         STATE_ERROR,
                         "Too many active Discord Gateway sessions (4015). Close other Rich Presence clients, then connect again. Your saved login is retained."
                     )
                     return
                 }
                 GatewayCloseDisposition.TERMINAL_CONFIGURATION_ERROR -> {
+                    if (!isLoopCurrent(generation)) return
                     activeToken = null
-                    clearResumeState()
-                    emitState(STATE_ERROR, "Discord rejected the Gateway connection configuration (close code $receivedCloseCode).")
+                    synchronized(stateLock) { clearResumeState() }
+                    emitState(generation, STATE_ERROR, "Discord rejected the Gateway connection configuration (close code $receivedCloseCode).")
                     return
                 }
                 GatewayCloseDisposition.RETRY -> Unit
             }
 
-            emitState(STATE_RECONNECTING, "Discord Gateway connection lost (close code ${receivedCloseCode ?: "unknown"}); reconnecting")
+            emitState(generation, STATE_RECONNECTING, "Discord Gateway connection lost (close code ${receivedCloseCode ?: "unknown"}); reconnecting")
             val waitMs = reconnectDelayOverride ?: (retryDelayMs + Random.nextLong(0L, 501L))
             reconnectDelayOverride = null
             delay(waitMs)
             retryDelayMs = (retryDelayMs * 2L).coerceAtMost(MAX_RETRY_DELAY_MS)
         }
 
-        if (userRequestedDisconnect) emitState(STATE_DISCONNECTED, "Discord Gateway disconnected")
+        if (userRequestedDisconnect) emitState(generation, STATE_DISCONNECTED, "Discord Gateway disconnected")
+    }
+
+    private fun isLoopCurrent(generation: Long): Boolean = synchronized(stateLock) {
+        connectionGeneration == generation && !userRequestedDisconnect
+    }
+
+    private fun emitState(generation: Long, state: String, message: String) = synchronized(stateLock) {
+        if (connectionGeneration == generation) emitState(state, message)
+    }
+
+    private suspend fun closeSocketQuietly(
+        target: DefaultClientWebSocketSession?,
+        reason: String,
+    ) {
+        if (target == null) return
+        withContext(NonCancellable) {
+            runCatching { target.close(CloseReason(GATEWAY_RECONNECT_CLOSE_CODE, reason)) }
+        }
     }
 
     private fun startHeartbeat(
+        generation: Long,
         currentSocket: DefaultClientWebSocketSession,
         heartbeatIntervalMs: Long,
     ): Job = scope.launch {
         try {
             delay((heartbeatIntervalMs * Random.nextDouble()).toLong())
-            while (isActive && currentSocket.isActive && !userRequestedDisconnect) {
+            while (isActive && currentSocket.isActive && isLoopCurrent(generation)) {
                 if (awaitingHeartbeatAck.get()) {
                     requestReconnect(currentSocket, "Gateway heartbeat acknowledgement timed out")
                     return@launch
@@ -401,7 +502,9 @@ class DiscordGatewayPublisher(
             requestReconnect(currentSocket, "Gateway heartbeat acknowledgement timed out")
             return
         }
-        awaitingHeartbeatAck.set(true)
+        // Server-requested heartbeats must not arm the periodic ACK timeout, or the next tick
+        // can tear down a healthy socket before Discord's ACK arrives.
+        if (!allowOutstandingAck) awaitingHeartbeatAck.set(true)
         val sequence = synchronized(stateLock) { lastSequence }
         sendEnvelope(DiscordGatewayProtocol.heartbeat(sequence), currentSocket)
     }
@@ -426,8 +529,9 @@ class DiscordGatewayPublisher(
         }
         val alreadySentLatest = synchronized(stateLock) { latest.revision <= lastSentRevision }
         if (alreadySentLatest) return
+        val targetSocket = socket ?: return
         val sent = try {
-            sendEnvelope(DiscordGatewayProtocol.presenceUpdate(latest.activity, applicationId, latest.status))
+            sendEnvelope(DiscordGatewayProtocol.presenceUpdate(latest.activity, applicationId, latest.status), targetSocket)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: GatewayPayloadTooLargeException) {
@@ -435,7 +539,7 @@ class DiscordGatewayPublisher(
             return
         } catch (exception: Exception) {
             onDiagnostic("Presence opcode-3 write failed (${exception.javaClass.simpleName})")
-            socket?.let { requestReconnect(it, "Gateway presence send failed") }
+            requestReconnect(targetSocket, "Gateway presence send failed")
             false
         }
         if (sent) {
@@ -508,14 +612,23 @@ class DiscordGatewayPublisher(
         return "wss://${uri.rawAuthority}/?v=9&encoding=json"
     }
 
-    private fun hasResumeState(): Boolean = synchronized(stateLock) {
-        !sessionId.isNullOrBlank() && !resumeGatewayUrl.isNullOrBlank() && lastSequence != null
-    }
-
     private fun clearResumeState() = synchronized(stateLock) {
         sessionId = null
         resumeGatewayUrl = null
         lastSequence = null
+    }
+
+    /** Restarts the loop for a superseding connect only after the old job fully completed. */
+    private fun restartConnectionIfRequested(requestGeneration: Long) = synchronized(stateLock) {
+        if (requestGeneration == connectionGeneration) return@synchronized
+        if (userRequestedDisconnect || activeToken == null) return@synchronized
+        if (connectionJob?.isCompleted == false) return@synchronized
+        connectionJob = scope.launch { connectionLoop(connectionGeneration) }
+    }
+
+    private fun resetPresenceReplayState() = synchronized(stateLock) {
+        lastSentRevision = -1L
+        lastPresenceUpdateAt = 0L
     }
 
     private fun resetConnectionState(clearSession: Boolean) {

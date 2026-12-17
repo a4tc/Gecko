@@ -28,6 +28,8 @@ OUT="${TMPDIR:-/tmp}/gecko-presence-core-tests.jar"
   "$ROOT/app/src/main/java/app/geckopresence/host/core/DiscordGatewayProtocol.kt" \
   "$ROOT/app/src/main/java/app/geckopresence/host/core/GatewayCloseCodePolicy.kt" \
   "$ROOT/app/src/main/java/app/geckopresence/host/core/GatewayInvalidSessionPolicy.kt" \
+  "$ROOT/app/src/main/java/app/geckopresence/host/core/GatewayConnectionStatePolicy.kt" \
+  "$ROOT/tests/GatewayConnectionStatePolicySelfTest.kt" \
   "$ROOT/app/src/main/java/app/geckopresence/host/core/SensitiveDataRedactor.kt" \
   "$ROOT/tests/PresenceRulesSelfTest.kt" \
   "$ROOT/tests/DiscordTokenSecuritySelfTest.kt" \
@@ -47,5 +49,6 @@ OUT="${TMPDIR:-/tmp}/gecko-presence-core-tests.jar"
 "$JAVA" -cp "$OUT" app.geckopresence.host.core.ForegroundEventReducerSelfTestKt
 "$JAVA" -cp "$OUT" app.geckopresence.host.core.RuntimeTogglePolicySelfTestKt
 "$JAVA" -cp "$OUT" app.geckopresence.host.core.PresenceTimestampPolicySelfTestKt
+"$JAVA" -cp "$OUT" app.geckopresence.host.core.GatewayConnectionStatePolicySelfTestKt
 "$JAVA" -cp "$OUT" app.geckopresence.host.core.ArtworkUploadSecuritySelfTestKt
 "$JAVA" -cp "$OUT" app.geckopresence.host.core.DiscordArtworkPolicySelfTestKt

@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.annotation.SuppressLint
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -180,16 +181,6 @@ class PresenceEngineService : Service() {
     }
 
     private fun connectDiscordGateway() {
-        if (gatewayState in setOf(
-                DiscordGatewayPublisher.STATE_CONNECTING,
-                DiscordGatewayPublisher.STATE_IDENTIFYING,
-                DiscordGatewayPublisher.STATE_CONNECTED,
-                DiscordGatewayPublisher.STATE_RECONNECTING,
-            )) {
-            lastStatusMessage = "Discord Gateway is already connected or connecting"
-            publishStatus(lastStatusMessage)
-            return
-        }
         if (!DiscordCredentialVault.hasCredential(this)) {
             gatewayState = DiscordGatewayPublisher.STATE_ERROR
             lastStatusMessage = "No Discord session is stored. Sign in from Settings first."
@@ -239,6 +230,7 @@ class PresenceEngineService : Service() {
         preferences.edit().putString(KEY_EVENT_LOG, next.joinToString("\n")).apply()
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun registerSourceReceiver() {
         if (receiverRegistered) return
         val filter = IntentFilter().apply {

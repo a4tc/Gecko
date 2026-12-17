@@ -36,7 +36,7 @@ Per-app profiles can override activity type, label, details, state, stream URL, 
 
 ## Artwork policy
 
-Artwork supports application asset keys, public HTTPS image URLs, and Gecko gallery uploads. Gallery uploads are registered through Discord external-assets and cached internally as `mp:` references. At the Gateway serialization boundary, Gecko converts those internal references to `https://media.discordapp.net/...` URLs before sending the Activity Update; Discord returns `mp:` references in Gateway events. The external-assets registration endpoint is an undocumented compatibility surface and may change without notice.
+Artwork supports application asset keys, public HTTPS image URLs, and Gecko gallery uploads. Gallery uploads are posted to the user's own Discord webhook and converted into `mp:` media-proxy references. At the Gateway serialization boundary, Gecko converts those internal references to `https://media.discordapp.net/...` URLs before sending the Activity Update; Discord returns `mp:` references in Gateway events. Signed attachment URLs expire, so Gecko refreshes cached references before the 12-hour TTL and deletes obsolete webhook messages best-effort.
 
 ## Dependencies
 
