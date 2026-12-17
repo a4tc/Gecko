@@ -386,62 +386,24 @@ class PresenceEngineService : Service() {
     }
 
     private fun restoreManualPresence() {
-        val settings = getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
-        if (settings.getBoolean(KEY_MANUAL_ACTIVE, false)) applyManualPresence()
+        val entries = ManualPresenceStore.list(this)
+        if (entries.isEmpty()) return
+        entries.forEach { handleIncomingPresence(it.toPresenceUpdate()) }
     }
 
     private fun applyManualPresence() {
-        val settings = getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
-        if (!settings.getBoolean(KEY_MANUAL_ACTIVE, false)) return
-        val name = app.geckopresence.host.core.PresenceRules.cleanText(settings.getString(KEY_MANUAL_NAME, null), 80) ?: "Gecko Presence"
-        val details = app.geckopresence.host.core.PresenceRules.cleanText(settings.getString(KEY_MANUAL_DETAILS, null), 120).orEmpty()
-        val state = app.geckopresence.host.core.PresenceRules.cleanText(settings.getString(KEY_MANUAL_STATE, null), 120)
-        val activityType = PresenceActivityType.fromWireValue(settings.getInt(KEY_MANUAL_ACTIVITY_TYPE, 0))
-            ?: PresenceActivityType.PLAYING
-        fun asset(imageKey: String, tooltipKey: String): PresenceAsset? {
-            val image = settings.getString(imageKey, null)?.trim()?.takeIf(String::isNotEmpty) ?: return null
-            val tooltip = settings.getString(tooltipKey, null)?.trim()?.takeIf(String::isNotEmpty)
-            return PresenceAsset(image, tooltip)
+        val entries = ManualPresenceStore.list(this)
+        val expectedSources = entries.mapTo(HashSet()) { ManualPresenceStore.sourceFor(it.id) }
+        updatePresenceCandidates { current ->
+            current.filterValues { candidate ->
+                candidate.sourceType != SOURCE_MANUAL || candidate.source in expectedSources
+            }
         }
-        val buttons = buildList {
-            val label1 = settings.getString(KEY_MANUAL_BUTTON1_LABEL, null)?.trim().orEmpty()
-            val url1 = settings.getString(KEY_MANUAL_BUTTON1_URL, null)?.trim().orEmpty()
-            if (label1.isNotEmpty() || url1.isNotEmpty()) add(PresenceButton(label1, url1))
-            val label2 = settings.getString(KEY_MANUAL_BUTTON2_LABEL, null)?.trim().orEmpty()
-            val url2 = settings.getString(KEY_MANUAL_BUTTON2_URL, null)?.trim().orEmpty()
-            if (label2.isNotEmpty() || url2.isNotEmpty()) add(PresenceButton(label2, url2))
-        }
-        handleIncomingPresence(
-            PresenceUpdate(
-                source = SOURCE_MANUAL,
-                name = name.take(80),
-                details = details.take(120),
-                state = state?.take(120),
-                mediaState = "playing",
-                startTimestampSeconds = settings.getLong(KEY_MANUAL_START, System.currentTimeMillis() / 1_000L),
-                sourceType = SOURCE_MANUAL,
-                priority = 100,
-                activityType = activityType,
-                endsAtEpochSeconds = settings.getString(KEY_MANUAL_END, null)?.toLongOrNull(),
-                timestampDisplayMode = app.geckopresence.host.core.PresenceTimestampDisplayMode.fromStorage(
-                    settings.getString(KEY_MANUAL_TIMESTAMP_DISPLAY_MODE, null),
-                ),
-                platform = app.geckopresence.host.core.PresencePlatform.fromWireValue(
-                    settings.getString(KEY_MANUAL_PLATFORM, null),
-                ),
-                largeImage = asset(KEY_MANUAL_LARGE_IMAGE, KEY_MANUAL_LARGE_TOOLTIP),
-                smallImage = asset(KEY_MANUAL_SMALL_IMAGE, KEY_MANUAL_SMALL_TOOLTIP),
-                buttons = buttons,
-                streamUrl = settings.getString(KEY_MANUAL_STREAM_URL, null)?.trim()?.takeIf(String::isNotEmpty),
-            ),
-        )
+        entries.forEach { handleIncomingPresence(it.toPresenceUpdate()) }
     }
 
     private fun clearManualPresence() {
-        getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE).edit()
-            .putBoolean(KEY_MANUAL_ACTIVE, false)
-            .remove(KEY_MANUAL_START)
-            .apply()
+        ManualPresenceStore.clear(this)
         clearSourceType(SOURCE_MANUAL)
     }
 

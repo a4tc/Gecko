@@ -22,4 +22,16 @@ class PresenceSourceArbiterTest {
         candidates = PresenceSourceArbiter.removeSourceType(candidates, "android-app")
         assertEquals("idlix.example", PresenceSourceArbiter.winner(candidates)?.source)
     }
+
+    @Test
+    fun multipleManualOverridesStackAndKeepTheirOwnSourceKeys() {
+        val first = PresenceUpdate("manual", "One", "First", null, "playing", 100, "manual", 100)
+        val second = PresenceUpdate("manual:two", "Two", "Second", null, "playing", 100, "manual", 100)
+
+        var candidates = PresenceSourceArbiter.upsert(emptyMap(), first)
+        candidates = PresenceSourceArbiter.upsert(candidates, second)
+
+        assertEquals(setOf("manual", "manual:two"), candidates.keys)
+        assertEquals(listOf("manual", "manual:two"), PresenceSourceArbiter.select(candidates, 999).map { it.source })
+    }
 }

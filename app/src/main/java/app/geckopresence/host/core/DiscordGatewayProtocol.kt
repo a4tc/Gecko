@@ -70,9 +70,6 @@ object DiscordGatewayProtocol {
         nowMillis: Long = System.currentTimeMillis(),
     ): GatewayEnvelope {
         require(status in ALLOWED_STATUSES) { "Unsupported Discord presence status" }
-        require(activities.size <= PresenceSourceArbiter.MAX_ACTIVITY_COUNT) {
-            "At most ${PresenceSourceArbiter.MAX_ACTIVITY_COUNT} activities may be serialized"
-        }
         activities.forEach { candidate ->
             val errors = candidate.validate()
             require(errors.isEmpty()) { "Invalid presence activity: ${errors.joinToString(", ")}" }

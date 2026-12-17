@@ -146,9 +146,6 @@ class DiscordGatewayPublisher(
         publishActivities(activity?.let { listOf(it) }.orEmpty(), status)
 
     fun publishActivities(activities: List<PresenceActivity>, status: String = "online") {
-        require(activities.size <= PresenceSourceArbiter.MAX_ACTIVITY_COUNT) {
-            "At most ${PresenceSourceArbiter.MAX_ACTIVITY_COUNT} activities may be queued"
-        }
         val snapshot = activities.toList()
         val revision = synchronized(stateLock) {
             pendingActivities = snapshot

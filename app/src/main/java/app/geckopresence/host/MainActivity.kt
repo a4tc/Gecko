@@ -749,14 +749,11 @@ class MainActivity : Activity() {
             previewDetails.visibility = if (isCustomStatus || preview.details == null) View.GONE else View.VISIBLE
             previewState.text = preview.state.orEmpty()
             previewState.visibility = if (preview.state == null) View.GONE else View.VISIBLE
+            val editingEntry = ManualPresenceStore.editingEntry(this)
             val startSeconds = startsAt.text.toString().trim().toLongOrNull()
-                ?: if (settings.getBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false)) {
-                    settings.getLong(PresenceEngineService.KEY_MANUAL_START, 0L).takeIf { it > 0L }
-                } else null
+                ?: editingEntry?.startTimestampSeconds?.takeIf { it > 0L }
             val endSeconds = endsAt.text.toString().trim().toLongOrNull()
-                ?: if (settings.getBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false)) {
-                    settings.getString(PresenceEngineService.KEY_MANUAL_END, null)?.toLongOrNull()
-                } else null
+                ?: editingEntry?.endsAtEpochSeconds
             startTimestampValue.text = "START · ${formatPresenceTimestamp(startSeconds) ?: "Not set (defaults to now)"}"
             endTimestampValue.text = "END · ${formatPresenceTimestamp(endSeconds) ?: "Not set"}"
             val selectedTimerMode = app.geckopresence.host.core.PresenceTimestampDisplayMode.entries
@@ -871,9 +868,9 @@ class MainActivity : Activity() {
                 if (showConfirmation) Toast.makeText(this, "Start timestamp must be Unix seconds", Toast.LENGTH_LONG).show()
                 return@applyStudio false
             }
-            val manualAlreadyActive = settings.getBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false)
-            val existingStart = settings.getLong(PresenceEngineService.KEY_MANUAL_START, 0L)
-            val resolvedStart = startValue ?: if (manualAlreadyActive && existingStart > 0L) {
+            val editingEntry = ManualPresenceStore.editingEntry(this)
+            val existingStart = editingEntry?.startTimestampSeconds ?: 0L
+            val resolvedStart = startValue ?: if (editingEntry != null && existingStart > 0L) {
                 existingStart
             } else {
                 System.currentTimeMillis() / 1_000L
@@ -929,43 +926,28 @@ class MainActivity : Activity() {
             }
             val accountStatuses = listOf("online", "idle", "dnd", "invisible", "offline")
             val selectedStatus = accountStatuses.getOrElse(accountStatus.selectedItemPosition) { "online" }
-            settings.edit()
-                .putBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, true)
-                .putString(PresenceEngineService.KEY_MANUAL_NAME, currentName.take(80))
-                .putString(PresenceEngineService.KEY_MANUAL_DETAILS, currentDetails.take(120))
-                .putString(PresenceEngineService.KEY_MANUAL_STATE, currentState.orEmpty().take(120))
-                .putInt(PresenceEngineService.KEY_MANUAL_ACTIVITY_TYPE, selectedType.wireValue)
-                .putLong(PresenceEngineService.KEY_MANUAL_START, resolvedStart)
-                .putString(PresenceEngineService.KEY_MANUAL_END, endValue?.toString().orEmpty())
-                .putString(
-                    PresenceEngineService.KEY_MANUAL_TIMESTAMP_DISPLAY_MODE,
-                    app.geckopresence.host.core.PresenceTimestampDisplayMode.entries
-                        .getOrElse(timestampDisplayMode.selectedItemPosition) {
-                            app.geckopresence.host.core.PresenceTimestampDisplayMode.ELAPSED
-                        }.storageValue,
-                )
-                .putString(
-                    PresenceEngineService.KEY_MANUAL_PLATFORM,
-                    app.geckopresence.host.core.PresencePlatform.entries
-                        .getOrElse(platform.selectedItemPosition) {
-                            app.geckopresence.host.core.PresencePlatform.NONE
-                        }.wireValue.orEmpty(),
-                )
-                .putString(
-                    PresenceEngineService.KEY_MANUAL_STREAM_URL,
-                    if (selectedType == app.geckopresence.host.core.PresenceActivityType.STREAMING)
-                        streamUrl.text.toString().trim() else "",
-                )
-                .putString(PresenceEngineService.KEY_MANUAL_LARGE_IMAGE, largeImage.text.toString().trim())
-                .putString(PresenceEngineService.KEY_MANUAL_LARGE_TOOLTIP, largeTooltip.text.toString().trim())
-                .putString(PresenceEngineService.KEY_MANUAL_SMALL_IMAGE, smallImage.text.toString().trim())
-                .putString(PresenceEngineService.KEY_MANUAL_SMALL_TOOLTIP, smallTooltip.text.toString().trim())
-                .putString(PresenceEngineService.KEY_MANUAL_BUTTON1_LABEL, button1Label.text.toString().trim())
-                .putString(PresenceEngineService.KEY_MANUAL_BUTTON1_URL, button1Url.text.toString().trim())
-                .putString(PresenceEngineService.KEY_MANUAL_BUTTON2_LABEL, button2Label.text.toString().trim())
-                .putString(PresenceEngineService.KEY_MANUAL_BUTTON2_URL, button2Url.text.toString().trim())
-                .putString(PresenceEngineService.KEY_PRESENCE_STATUS, selectedStatus)
-                .apply()
+            val entry = ManualPresenceEntry(
+                id = editingEntry?.id ?: ManualPresenceStore.newId(),
+                name = candidate.name,
+                details = candidate.details.orEmpty(),
+                state = candidate.state,
+                activityType = candidate.type,
+                startTimestampSeconds = candidate.startedAtEpochSeconds ?: 0L,
+                endsAtEpochSeconds = candidate.endsAtEpochSeconds,
+                timestampDisplayMode = candidate.timestampDisplayMode,
+                platform = candidate.platform,
+                streamUrl = candidate.streamUrl,
+                largeImage = candidate.largeImage,
+                smallImage = candidate.smallImage,
+                buttons = candidate.buttons,
+                accountStatus = selectedStatus,
+            )
+            if (!ManualPresenceStore.save(this, entry)) {
+                if (showConfirmation) Toast.makeText(this, "Could not save the manual override", Toast.LENGTH_LONG).show()
+                return@applyStudio false
+            }
+            settings.edit().putString(PresenceEngineService.KEY_PRESENCE_STATUS, selectedStatus).apply()
+            ManualPresenceStore.setEditingId(this, entry.id)
             val engineRunning = runtime.getString(
                 PresenceEngineService.KEY_ENGINE_STATE,
                 PresenceEngineService.STATE_STOPPED,
@@ -976,35 +958,72 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Presence saved. Press TURN ON on Home to publish it.", Toast.LENGTH_LONG).show()
             }
             if (showConfirmation && engineRunning) Toast.makeText(this, "Manual Rich Presence applied", Toast.LENGTH_SHORT).show()
+            if (showConfirmation) showPage(PAGE_STUDIO)
             true
         }
         studioSyncHandler?.removeCallbacksAndMessages(null)
         val studioSyncHandler = Handler(Looper.getMainLooper()).also { this@MainActivity.studioSyncHandler = it }
         val studioSyncTask = Runnable {
-            if (settings.getBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false)) {
+            if (ManualPresenceStore.editingEntry(this) != null) {
                 applyStudio(false)
             }
         }.also { this@MainActivity.studioSyncTask = it }
         scheduleStudioSync = {
-            if (settings.getBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false)) {
+            if (ManualPresenceStore.editingEntry(this) != null) {
                 studioSyncHandler.removeCallbacks(studioSyncTask)
                 studioSyncHandler.postDelayed(studioSyncTask, STUDIO_SYNC_DEBOUNCE_MS)
             }
         }
         val studioActions = card()
         studioActions.addView(text("Apply this presence", 16, COLOR_TEXT, true))
-        studioActions.addView(text("Changes save locally. Active overrides publish automatically after a short pause.", 13, COLOR_MUTED), marginTop(4))
+        studioActions.addView(text("Changes save locally. Active overrides publish automatically after a short pause. Applying keeps other stacked overrides.", 13, COLOR_MUTED), marginTop(4))
         studioActions.addView(actionButton("APPLY MANUAL OVERRIDE", true) { applyStudio(true) }, marginTop(12))
-        studioActions.addView(actionButton("RELEASE MANUAL OVERRIDE", false) {
+        studioActions.addView(actionButton("NEW STACKED OVERRIDE", false) {
             studioSyncHandler.removeCallbacks(studioSyncTask)
-            settings.edit().putBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false).remove(PresenceEngineService.KEY_MANUAL_START).apply()
+            startNewStudioManualOverride()
+        }, marginTop(8))
+        studioActions.addView(actionButton("RELEASE ALL MANUAL OVERRIDES", false) {
+            studioSyncHandler.removeCallbacks(studioSyncTask)
+            ManualPresenceStore.clear(this)
             if (runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, PresenceEngineService.STATE_STOPPED) == PresenceEngineService.STATE_RUNNING) {
                 startServiceAction(PresenceEngineService.ACTION_CLEAR_MANUAL)
             }
-            Toast.makeText(this, "Manual override released", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Manual overrides released", Toast.LENGTH_SHORT).show()
+            showPage(PAGE_STUDIO)
         }, marginTop(8))
         studioActions.addView(actionButton("SAVE TO LIBRARY", false) { showSavePresetDialog(name.text.toString(), details.text.toString(), state.text.toString()) }, marginTop(8))
         editor.addView(studioActions, marginTop(12))
+        val storedManuals = ManualPresenceStore.list(this)
+        if (storedManuals.isNotEmpty()) {
+            val stackCard = card()
+            stackCard.addView(text("Stacked manual overrides", 16, COLOR_TEXT, true))
+            stackCard.addView(text("Each active override is a separate candidate. Stack more from Studio or with STACK PRESET in Library.", 13, COLOR_MUTED), marginTop(4))
+            val currentEditingId = ManualPresenceStore.editingEntry(this)?.id
+            storedManuals.forEach { entry ->
+                val marker = if (entry.id == currentEditingId) " · EDITING" else ""
+                stackCard.addView(text("${entry.name}$marker", 14, COLOR_TEXT, true), marginTop(12))
+                val summary = listOf(entry.details, entry.state.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
+                if (summary.isNotBlank()) {
+                    stackCard.addView(text(summary, 12, COLOR_MUTED), marginTop(2))
+                }
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(actionButton("EDIT", false) {
+                    studioSyncHandler.removeCallbacks(studioSyncTask)
+                    stageManualEntryInStudio(entry)
+                    showPage(PAGE_STUDIO)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+                row.addView(actionButton("REMOVE", false) {
+                    studioSyncHandler.removeCallbacks(studioSyncTask)
+                    ManualPresenceStore.remove(this, entry.id)
+                    if (runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, PresenceEngineService.STATE_STOPPED) == PresenceEngineService.STATE_RUNNING) {
+                        startServiceAction(PresenceEngineService.ACTION_APPLY_MANUAL)
+                    }
+                    showPage(PAGE_STUDIO)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+                stackCard.addView(row, marginTop(6))
+            }
+            editor.addView(stackCard, marginTop(12))
+        }
         pageContent.addView(editor)
         updatePreview()
         buildAppProfileEditor()
@@ -1427,9 +1446,13 @@ class MainActivity : Activity() {
                     .putString(KEY_STUDIO_DRAFT_STATE, preset.state.orEmpty())
                     .apply()
                 applyAdvancedStudioDraft(preset.advancedFieldsJson)
+                ManualPresenceStore.setEditingId(this, null)
                 activePage = PAGE_STUDIO
                 showPage(PAGE_STUDIO)
             }, marginTop(10))
+            entry.addView(actionButton("STACK PRESET AS OVERRIDE", false) {
+                stackPresetAsManualEntry(preset)
+            }, marginTop(8))
             entry.addView(actionButton("DELETE PRESET", false) {
                 AlertDialog.Builder(this)
                     .setTitle("Delete preset?")
@@ -2047,7 +2070,7 @@ class MainActivity : Activity() {
         pageContent.addView(text("Experimental", 18, COLOR_TEXT, true), marginTop(24))
         val experimental = card()
         experimental.addView(text("UNSUPPORTED DISCORD USER-SESSION AUTOMATION", 11, COLOR_MAGENTA, true, mono = true))
-        experimental.addView(text("Discord may ignore or reject stacked activities. Enabling this sends up to four local candidates in one unsupported normal-user Gateway update.", 12, COLOR_MUTED), marginTop(8))
+        experimental.addView(text("Discord may ignore or reject stacked activities. Enabling this sends all active local candidates in one unsupported normal-user Gateway update; oversized payloads fall back to the top-ranked activity.", 12, COLOR_MUTED), marginTop(8))
         addSwitch(experimental, "Enable Multi-Activity Mode", PresenceEngineService.KEY_MULTI_ACTIVITY_ENABLED, false) {
             sendBroadcast(
                 Intent(PresenceEngineService.ACTION_REFRESH_PRESENCE).setPackage(packageName),
@@ -2308,6 +2331,144 @@ class MainActivity : Activity() {
                 else put(key, settings.getString(key, "").orEmpty())
             }
         }.toString()
+    }
+
+    private fun studioDraftKeys(): List<String> = listOf(
+        "studio_draft_name",
+        "studio_draft_details",
+        "studio_draft_state",
+        "studio_draft_type",
+        "studio_draft_account_status_index",
+        "studio_draft_stream_url",
+        "studio_draft_large_image",
+        "studio_draft_large_tooltip",
+        "studio_draft_small_image",
+        "studio_draft_small_tooltip",
+        "studio_draft_button1_label",
+        "studio_draft_button1_url",
+        "studio_draft_button2_label",
+        "studio_draft_button2_url",
+        "studio_draft_start_timestamp",
+        "studio_draft_end_timestamp",
+        "studio_draft_timestamp_display_mode_index",
+        "studio_draft_platform_index",
+    )
+
+    private fun startNewStudioManualOverride() {
+        ManualPresenceStore.setEditingId(this, null)
+        val editor = settings.edit()
+        studioDraftKeys().forEach(editor::remove)
+        editor.putInt("studio_draft_platform_index", 8)
+        editor.apply()
+        showPage(PAGE_STUDIO)
+    }
+
+    private fun stageManualEntryInStudio(entry: ManualPresenceEntry) {
+        val typeIndex = app.geckopresence.host.core.PresenceActivityType.entries
+            .indexOf(entry.activityType).coerceAtLeast(0)
+        val modeIndex = app.geckopresence.host.core.PresenceTimestampDisplayMode.entries
+            .indexOf(entry.timestampDisplayMode).coerceAtLeast(0)
+        val platformIndex = app.geckopresence.host.core.PresencePlatform.entries
+            .indexOf(entry.platform ?: app.geckopresence.host.core.PresencePlatform.NONE).coerceAtLeast(0)
+        val accountStatuses = listOf("online", "idle", "dnd", "invisible", "offline")
+        val fallbackStatus = settings.getString(PresenceEngineService.KEY_PRESENCE_STATUS, "online") ?: "online"
+        val accountStatusIndex = accountStatuses.indexOf(entry.accountStatus ?: fallbackStatus).takeIf { it >= 0 } ?: 0
+        val advanced = org.json.JSONObject()
+            .put("studio_draft_type", typeIndex)
+            .put("studio_draft_account_status_index", accountStatusIndex)
+            .put("studio_draft_stream_url", entry.streamUrl.orEmpty())
+            .put("studio_draft_large_image", entry.largeImage?.image.orEmpty())
+            .put("studio_draft_large_tooltip", entry.largeImage?.tooltip.orEmpty())
+            .put("studio_draft_small_image", entry.smallImage?.image.orEmpty())
+            .put("studio_draft_small_tooltip", entry.smallImage?.tooltip.orEmpty())
+            .put("studio_draft_button1_label", entry.buttons.getOrNull(0)?.label.orEmpty())
+            .put("studio_draft_button1_url", entry.buttons.getOrNull(0)?.url.orEmpty())
+            .put("studio_draft_button2_label", entry.buttons.getOrNull(1)?.label.orEmpty())
+            .put("studio_draft_button2_url", entry.buttons.getOrNull(1)?.url.orEmpty())
+            .put("studio_draft_start_timestamp", entry.startTimestampSeconds.takeIf { it > 0L }?.toString().orEmpty())
+            .put("studio_draft_end_timestamp", entry.endsAtEpochSeconds?.toString().orEmpty())
+            .put("studio_draft_timestamp_display_mode_index", modeIndex)
+            .put("studio_draft_platform_index", platformIndex)
+        settings.edit()
+            .putString(KEY_STUDIO_DRAFT_NAME, entry.name)
+            .putString(KEY_STUDIO_DRAFT_DETAILS, entry.details)
+            .putString(KEY_STUDIO_DRAFT_STATE, entry.state.orEmpty())
+            .apply()
+        applyAdvancedStudioDraft(advanced.toString())
+        ManualPresenceStore.setEditingId(this, entry.id)
+    }
+
+    private fun stackPresetAsManualEntry(preset: PresencePreset) {
+        val json = runCatching { org.json.JSONObject(preset.advancedFieldsJson) }.getOrNull()
+            ?: org.json.JSONObject()
+        val type = app.geckopresence.host.core.PresenceActivityType.entries
+            .getOrElse(json.optInt("studio_draft_type", 0).coerceIn(0, 5)) {
+                app.geckopresence.host.core.PresenceActivityType.PLAYING
+            }
+        val isCustomStatus = type == app.geckopresence.host.core.PresenceActivityType.CUSTOM_STATUS
+        val currentName = if (isCustomStatus) "Custom Status" else preset.name.trim().take(80)
+        val currentDetails = if (isCustomStatus) "" else preset.details.trim().take(120)
+        val currentState = preset.state?.trim()?.take(120)?.takeIf(String::isNotEmpty)
+        val startValue = json.optString("studio_draft_start_timestamp").trim().toLongOrNull()?.takeIf { it > 0L }
+            ?: (System.currentTimeMillis() / 1_000L)
+        val endValue = json.optString("studio_draft_end_timestamp").trim().toLongOrNull()?.takeIf { it > 0L }
+        fun asset(imageKey: String, tooltipKey: String): app.geckopresence.host.core.PresenceAsset? {
+            val reference = json.optString(imageKey).trim().takeIf(String::isNotEmpty) ?: return null
+            return app.geckopresence.host.core.PresenceAsset(
+                reference,
+                json.optString(tooltipKey).trim().takeIf(String::isNotEmpty),
+            )
+        }
+        val buttons = if (isCustomStatus) emptyList() else buildList {
+            val label1 = json.optString("studio_draft_button1_label").trim()
+            val url1 = json.optString("studio_draft_button1_url").trim()
+            if (label1.isNotEmpty() || url1.isNotEmpty()) {
+                add(app.geckopresence.host.core.PresenceButton(label1, url1))
+            }
+            val label2 = json.optString("studio_draft_button2_label").trim()
+            val url2 = json.optString("studio_draft_button2_url").trim()
+            if (label2.isNotEmpty() || url2.isNotEmpty()) {
+                add(app.geckopresence.host.core.PresenceButton(label2, url2))
+            }
+        }
+        val entry = ManualPresenceEntry(
+            id = ManualPresenceStore.newId(),
+            name = currentName,
+            details = currentDetails,
+            state = currentState,
+            activityType = type,
+            startTimestampSeconds = if (isCustomStatus) 0L else startValue,
+            endsAtEpochSeconds = if (isCustomStatus) null else endValue,
+            timestampDisplayMode = app.geckopresence.host.core.PresenceTimestampDisplayMode.entries
+                .getOrElse(json.optInt("studio_draft_timestamp_display_mode_index", 0).coerceIn(0, 2)) {
+                    app.geckopresence.host.core.PresenceTimestampDisplayMode.ELAPSED
+                },
+            platform = app.geckopresence.host.core.PresencePlatform.entries
+                .getOrElse(json.optInt("studio_draft_platform_index", 8).coerceIn(0, 8)) {
+                    app.geckopresence.host.core.PresencePlatform.NONE
+                }.takeUnless { it == app.geckopresence.host.core.PresencePlatform.NONE },
+            streamUrl = if (type == app.geckopresence.host.core.PresenceActivityType.STREAMING) {
+                json.optString("studio_draft_stream_url").trim().takeIf(String::isNotEmpty)
+            } else null,
+            largeImage = if (isCustomStatus) null else asset("studio_draft_large_image", "studio_draft_large_tooltip"),
+            smallImage = if (isCustomStatus) null else asset("studio_draft_small_image", "studio_draft_small_tooltip"),
+            buttons = buttons,
+        )
+        val errors = PresenceActivityMapper.fromUpdate(entry.toPresenceUpdate()).validate()
+        if (errors.isNotEmpty()) {
+            Toast.makeText(this, errors.first(), Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!ManualPresenceStore.save(this, entry)) {
+            Toast.makeText(this, "Could not save the stacked preset", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, PresenceEngineService.STATE_STOPPED) == PresenceEngineService.STATE_RUNNING) {
+            startServiceAction(PresenceEngineService.ACTION_APPLY_MANUAL)
+            Toast.makeText(this, "Preset stacked as a manual override", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Preset saved. Press TURN ON on Home to publish it.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun applyAdvancedStudioDraft(raw: String) {

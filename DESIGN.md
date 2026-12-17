@@ -72,4 +72,4 @@ Use native touch feedback and short state transitions; add no decorative animati
 - Gallery is private local storage; automatic artwork hosting remains a separate explicit opt-in through the user's Discord webhook.
 - Profiles and presets remain local and retain every existing field and action.
 - Session import remains clearly disclosed as a sensitive, non-OAuth2 bearer-credential flow and keeps its isolated WebView and Keystore boundary.
-- Multi-Activity Mode is a direct Experimental control in Settings, OFF by default. Explain unsupported Discord user-session behavior and keep Home's local preview separate from delivery confirmation.
+- Multi-Activity Mode is a direct Experimental control in Settings, OFF by default. Explain unsupported Discord user-session behavior and keep Home's local preview separate from delivery confirmation. Manual overrides and custom presets can stack as separate cards; card order is priority descending, with no artificial card-count limit.

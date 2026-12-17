@@ -4,7 +4,7 @@
 
 `PresenceEngineService` owns one `DiscordGatewayPublisher`. The publisher owns a Ktor 2.3.13 CIO `HttpClient`, a single WebSocket connection loop, one heartbeat job, one conflated presence-update channel, and a serialized outbound send mutex. It never owns Android source-tracker lifecycles.
 
-`DiscordGatewayProtocol` constructs pure Kotlin envelopes. The publisher serializes them to UTF-8 JSON and enforces a 4,096-byte upper bound before sending. Oversized local presence data is rejected rather than truncated silently.
+`DiscordGatewayProtocol` constructs pure Kotlin envelopes. The publisher serializes them to UTF-8 JSON and enforces a 4,096-byte upper bound before sending. Oversized local presence data is rejected rather than truncated silently; a multi-activity update that exceeds the bound falls back to the top-ranked activity only.
 
 ## Message lifecycle
 
@@ -40,7 +40,7 @@ Artwork supports application asset keys, public HTTPS image URLs, and Gecko gall
 
 ## Experimental multi-activity behavior
 
-Multi-Activity Mode is OFF by default and opt-in under Settings > Experimental. ON selects eligible, unexpired app, media, browser, and manual candidates deterministically, removes duplicate mapped activities, and caps the list at four. The highest-ranked candidate controls account status.
+Multi-Activity Mode is OFF by default and opt-in under Settings > Experimental. ON selects all eligible, unexpired app, media, browser, and manual candidates deterministically in priority-descending order, removes duplicate mapped activities, and applies no artificial card-count limit. Multiple manual overrides and custom Studio presets can be stacked as active candidates; each becomes its own Discord card. The highest-ranked candidate controls account status.
 
 The protocol sends the selected list in one `activities` array. Oversized or invalid multi-activity payloads retry the top-ranked activity only. This is a local fallback, not proof Discord accepted or rendered the payload. Normal-user Gateway automation remains undocumented and unsupported; the UI warns about account-policy and client-rendering risk before opt-in.
 

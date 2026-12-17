@@ -113,6 +113,9 @@ require("traceInputStream" not in diagnostics and "saveTrace(" not in diagnostic
 require("usesCleartextTraffic=\"false\"" in (app / "src/main/AndroidManifest.xml").read_text(), "manifest explicitly refuses cleartext network traffic")
 
 engine = (app / "src/main/java/app/geckopresence/host/PresenceEngineService.kt").read_text()
+manual_store = (app / "src/main/java/app/geckopresence/host/ManualPresenceStore.kt").read_text()
+require("MAX_STORE_JSON_CHARS" in manual_store and "ManualPresenceStore" in engine, "stacked manual overrides use a bounded local-only store")
+require("KEY_MANUAL_BUTTON2_URL" in engine and "KEY_MANUAL_END" in engine, "manual Studio extended payload persists through service restart")
 for method in ("updateAppTracking", "updateMediaTracking", "receiveBrowserPresence"):
     block = re.search(rf"private fun {method}\(.*?\n    }}", engine, re.S)
     require(block is not None and "AUTOMATION_SOURCES_ENABLED" in block.group(0), f"{method} is gated by automation build flavor")
@@ -125,7 +128,6 @@ require("4004 -> GatewayCloseDisposition.AUTHENTICATION_REJECTED" in (app / "src
 require("pendingStatus" in publisher and 'status in ALLOWED_STATUSES' in protocol, "account status values are constrained")
 require("isSafeHttpsUrl" in model and "uri.userInfo != null" in model and "uri.port !in setOf(-1, 443)" in model, "outbound Rich Presence URLs reject credentials and non-HTTPS ports")
 require("isAllowedImageReference" in model and "mp:" in model, "artwork references are restricted to allowed forms")
-require("KEY_MANUAL_BUTTON2_URL" in engine and "KEY_MANUAL_END" in engine, "manual Studio extended payload persists through service restart")
 require("sendEnvelope(DiscordGatewayProtocol.presenceUpdate(null" not in publisher, "disconnect avoids unintended forced-online status changes")
 
 # Artwork gallery and upload controls: local-by-default, explicit public upload, bounded parsing.

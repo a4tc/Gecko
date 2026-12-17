@@ -1,15 +1,25 @@
 package app.geckopresence.host.core
 
-/** Keeps one current candidate per source class and selects the highest-priority source. */
+/** Keeps one current candidate per automatic source class and selects active priorities. */
 object PresenceSourceArbiter {
+    const val SOURCE_TYPE_MANUAL = "manual"
+
     fun upsert(current: Map<String, PresenceUpdate>, update: PresenceUpdate): Map<String, PresenceUpdate> {
-        val next = current.filterValues { it.sourceType != update.sourceType }.toMutableMap()
+        val stackable = update.sourceType == SOURCE_TYPE_MANUAL
+        val next = current.filterValues { existing ->
+            existing.source != update.source &&
+                (stackable || existing.sourceType != update.sourceType)
+        }.toMutableMap()
         next[update.source] = update
         return next
     }
 
     fun removeSourceType(current: Map<String, PresenceUpdate>, sourceType: String): Map<String, PresenceUpdate> {
         return current.filterValues { it.sourceType != sourceType }
+    }
+
+    fun removeSource(current: Map<String, PresenceUpdate>, source: String): Map<String, PresenceUpdate> {
+        return current.filterKeys { it != source }
     }
 
     fun active(
@@ -29,10 +39,7 @@ object PresenceSourceArbiter {
     fun select(
         current: Map<String, PresenceUpdate>,
         nowEpochMillis: Long = System.currentTimeMillis(),
-        maxActivities: Int = MAX_ACTIVITY_COUNT,
     ): List<PresenceUpdate> {
-        val limit = maxActivities.coerceIn(0, MAX_ACTIVITY_COUNT)
-        if (limit == 0) return emptyList()
         val ordered = active(current, nowEpochMillis).values.sortedWith(
             compareByDescending<PresenceUpdate> { it.priority }
                 .thenByDescending { it.startTimestampSeconds }
@@ -47,8 +54,6 @@ object PresenceSourceArbiter {
                 expiresAtEpochMillis = 0L,
             )
             seen.add(identity)
-        }.take(limit)
+        }
     }
-
-    const val MAX_ACTIVITY_COUNT = 4
 }

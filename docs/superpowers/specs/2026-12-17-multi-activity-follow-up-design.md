@@ -23,12 +23,15 @@ Finish the opt-in multi-activity experiment on `main` while preserving the curre
 - Multi-Activity Mode stays opt-in, OFF by default.
 - Manual presence stacks with automatic candidates.
 - Highest-priority selected candidate controls account status.
-- Four source classes set the maximum selected list size at four.
-- Keep the 4,096-byte payload guard and single-activity fallback.
+- Multi-Activity Mode selects every active unexpired source with no artificial card-count limit; manual overrides and custom Studio presets can stack as separate candidates.
+- Multiple Discord cards are emitted: all active candidates, plus each stacked manual override as its own card. Card order is priority descending, preserving deterministic tie-breaks and duplicate removal.
+- The top-ranked candidate controls account status.
+- Manual overrides and custom Studio presets can be stacked as separate active candidates from Studio or Library.
+- The 4,096-byte payload guard remains; oversized or locally invalid multi-activity payloads fall back to the top-ranked activity.
 - The UI remains native Android Views.
 
 ## Approaches
 
-1. Keep a cap of three. Rejected: it can discard an active source from one of the four current source classes.
-2. Cap at four and test ordering/dedup/expiry/cap, while retaining an experimental Home/Settings warning. Recommended and approved.
-3. No cap. Rejected: unnecessary while only four source classes exist and payload limits remain a separate guard.
+1. Cap at three. Rejected: it can discard active sources.
+2. Cap at four. Superseded by the follow-up decision: no card-count limit; rely on the 4,096-byte payload guard and top-ranked fallback.
+3. No cap. Approved in the follow-up decision, with deterministic priority-descending ordering and payload-size fallback.

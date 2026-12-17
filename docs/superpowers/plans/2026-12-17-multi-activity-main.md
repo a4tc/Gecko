@@ -4,7 +4,7 @@
 
 **Goal:** Port opt-in multi-activity publishing to current `main` while preserving the redesign.
 
-**Architecture:** `PresenceSourceArbiter` owns selection. Up to four candidates are serialized as one Gateway update. The highest-priority candidate controls account status. Existing single-winner mode remains default.
+**Architecture:** `PresenceSourceArbiter` owns selection. All active candidates are serialized as separate Discord cards in one Gateway update with no artificial card-count limit. Card order is priority descending. Manual overrides and custom Studio presets can stack as separate candidates. The highest-priority candidate controls account status. Existing single-winner mode remains default; oversized or invalid multi-activity payloads fall back to the top-ranked activity.
 
 **Tech Stack:** Kotlin 2.0.21, Android Views, standalone Kotlin self-tests, Gradle 8.10.2.
 
@@ -15,7 +15,7 @@
 - Base on `origin/main`; preserve redesigned UI.
 - Do not port `.bak` files or unrelated development commits.
 - Multi-Activity Mode OFF by default and opt-in in Settings.
-- Existing sources: Android app, media session, browser, manual; cap 4.
+- Existing sources: Android app, media session, browser, manual and stacked manual overrides; no card-count limit.
 - Highest-priority candidate controls account status.
 - Keep 4,096-byte guard and single-activity fallback.
 - Home labels preview as local only.
@@ -35,9 +35,9 @@
 
 **Files:** Modify `PresenceSourceArbiter.kt`, `tests/PresenceRulesSelfTest.kt`
 
-- [ ] Add selection assertions for four source classes, priority/ties, duplicates, expiry, and limit 4.
+- [ ] Add selection assertions for all source classes, prioritized ordering, duplicate removal, expiry, stacked manual overrides, and no card-count limit.
 - [ ] Run `bash scripts/test-core.sh`; expect FAIL before implementation.
-- [ ] Implement `select` and `MAX_ACTIVITY_COUNT = 4`.
+- [ ] Implement `select` without `MAX_ACTIVITY_COUNT`.
 - [ ] Run `bash scripts/test-core.sh`; expect PASS.
 
 ### Task 2: Gateway protocol and publisher

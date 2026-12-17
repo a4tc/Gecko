@@ -78,12 +78,11 @@ object DiscordGatewayProtocolSelfTest {
         check(multiWire.size == 2)
         check((multiWire[0] as Map<*, *>)["name"] == "Firefox")
         check((multiWire[1] as Map<*, *>)["type"] == PresenceActivityType.LISTENING.wireValue)
-        check(runCatching {
-            DiscordGatewayProtocol.presenceUpdateMany(
-                List(5) { PresenceActivity(name = "Activity $it") },
-                1569772369344602173L,
-            )
-        }.isFailure)
+        val unlimitedUpdate = DiscordGatewayProtocol.presenceUpdateMany(
+            List(8) { PresenceActivity(name = "Activity $it") },
+            1569772369344602173L,
+        )
+        check(((unlimitedUpdate.data as Map<*, *>)["activities"] as List<*>).size == 8)
         val cleared = DiscordGatewayProtocol.presenceUpdate(null, 1569772369344602173L).data as Map<*, *>
         check((cleared["activities"] as List<*>).isEmpty())
 

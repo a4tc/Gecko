@@ -30,7 +30,7 @@ Users configure Gecko on Android, grant optional system permissions, select sour
 - Automatic artwork upload is opt-in and uses the user's Discord webhook. Gallery images remain locally stored.
 - Discord session import is a sensitive bearer-credential flow, not OAuth2; preserve warnings, isolation, and encrypted storage.
 - Existing primary destinations are Home, Sources, Studio, Library, and Settings. Automation and Developer are secondary Settings routes. App profiles are edited inside Studio; Gallery and presets share Library.
-- Multi-Activity Mode is a direct opt-in control in Settings, OFF by default. It is unsupported by Discord's normal-user Gateway documentation and must carry explicit account-risk and delivery caveats.
+- Multi-Activity Mode is a direct opt-in control in Settings, OFF by default. It is unsupported by Discord's normal-user Gateway documentation and must carry explicit account-risk and delivery caveats. Multiple active candidates and stacked manual overrides render as separate cards in priority order with no artificial count limit, guarded by the 4,096-byte payload check and top-ranked fallback.
 - Builds, tests, and device rendering are authorized for this implementation task.
 
 ## Brand Commitments

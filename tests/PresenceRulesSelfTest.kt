@@ -134,18 +134,34 @@ fun main() {
     check(PresenceSourceArbiter.winner(mapOf("web" to browserCandidate), 99_999L) != null)
 
     val mediaCandidate = browserCandidate.copy(source = "media.session", sourceType = "media-session", name = "Media", priority = 98)
-    val fourCandidates = mapOf(
+    val manyCandidates = mapOf(
         "duplicate-a" to browserCandidate.copy(source = "app-a", sourceType = "android-app", name = "Duplicate", priority = 97),
         "duplicate-b" to browserCandidate.copy(source = "app-b", sourceType = "android-app", name = "Duplicate", priority = 90),
         "browser" to browserCandidate.copy(source = "browser", sourceType = "website", name = "Browser", priority = 85),
         "media" to mediaCandidate,
         "manual" to browserCandidate.copy(source = "manual", sourceType = "manual", name = "Manual", priority = 100),
+        "manual-2" to browserCandidate.copy(source = "manual-2", sourceType = "manual", name = "Manual 2", priority = 100),
     )
-    val selected = PresenceSourceArbiter.select(fourCandidates, 99_999L)
-    check(selected.size == 4)
-    check(selected.map { it.source } == listOf("manual", "media.session", "app-a", "browser"))
+    val selected = PresenceSourceArbiter.select(manyCandidates, 99_999L)
+    check(selected.size == 5)
+    check(selected.map { it.source } == listOf("manual", "manual-2", "media.session", "app-a", "browser"))
     check(PresenceSourceArbiter.select(mapOf("expired" to expiring), 1_000L).isEmpty())
-    check(PresenceSourceArbiter.select(fourCandidates, 99_999L, 5).size == 4)
+    val stackedManuals = (1..8).associate { index ->
+        "manual:$index" to browserCandidate.copy(
+            source = "manual:$index",
+            sourceType = "manual",
+            name = "Manual $index",
+            priority = 100,
+        )
+    }
+    check(PresenceSourceArbiter.select(stackedManuals, 99_999L).size == 8)
+    var manualStack = PresenceSourceArbiter.upsert(emptyMap(), manualCandidate)
+    manualStack = PresenceSourceArbiter.upsert(manualStack, manualCandidate.copy(source = "manual:2", name = "Other"))
+    check(manualStack.size == 2)
+    manualStack = PresenceSourceArbiter.upsert(manualStack, manualCandidate.copy(source = "manual:2", name = "Updated"))
+    check(manualStack.size == 2 && manualStack["manual:2"]?.name == "Updated")
+    manualStack = PresenceSourceArbiter.removeSource(manualStack, "manual:2")
+    check(manualStack.keys == setOf("gecko-presence.local"))
 
     println("PresenceRulesSelfTest: core policy checks passed")
 }

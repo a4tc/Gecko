@@ -14,6 +14,7 @@ Gecko Presence is a native Android application for local activity detection, per
 - `BrowserAccessibilityService`: selected-browser address-bar host detection only; no page DOM or body text extraction.
 - `PresencePriorityPolicy`: user-adjustable automatic source priorities; manual presence is fixed at 100.
 - `PresencePresetStore`: local-only saved presets, including the advanced manual Studio fields.
+- `ManualPresenceStore`: local-only stackable manual overrides and custom Studio presets; multiple active entries publish as separate candidates.
 - `AppPresenceProfileStore`: package-keyed profiles with activity type, name, details, state, stream URL, large/small artwork, buttons, timestamps, priority override, enable switch, and optional account-status override.
 - `ArtworkGalleryStore`: bounded app-private manual artwork gallery with SHA-256 deduplication and tamper checks.
 - `ArtworkAutoPublisher`: media artwork URI/bitmap extraction, app-icon fallback and a separate bounded SHA-256 URL cache. Automatic uploads do not consume the manual Gallery quota; they are off by default and require standing public-upload consent.
