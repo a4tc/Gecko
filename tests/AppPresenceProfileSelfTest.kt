@@ -33,5 +33,26 @@ fun main() {
     )
     check(AppPresenceProfilePolicy.validate(streaming).isEmpty())
     check(AppPresenceProfilePolicy.validate(full.copy(enabled = false, priorityOverride = 9999)).isNotEmpty())
+
+    val emptyDetails = full.copy(details = "", state = "lol")
+    check(AppPresenceProfilePolicy.validate(emptyDetails).isEmpty())
+    val resolvedEmptyDetails = AppPresenceProfilePolicy.resolve("Browser", "Default Activity", emptyDetails)
+    check(resolvedEmptyDetails.details == "")
+    check(resolvedEmptyDetails.state == "lol")
+
+    val emptyState = full.copy(details = "lol", state = "")
+    check(AppPresenceProfilePolicy.validate(emptyState).isEmpty())
+    val resolvedEmptyState = AppPresenceProfilePolicy.resolve("Browser", "Default Activity", emptyState)
+    check(resolvedEmptyState.details == "lol")
+    check(resolvedEmptyState.state == null)
+
+    val bothEmpty = full.copy(details = "", state = "")
+    check(AppPresenceProfilePolicy.validate(bothEmpty).isEmpty())
+    val resolvedBothEmpty = AppPresenceProfilePolicy.resolve("Browser", "Default Activity", bothEmpty)
+    check(resolvedBothEmpty.details == "")
+    check(resolvedBothEmpty.state == null)
+
+    check(AppPresenceProfilePolicy.resolve("Browser", "Default Activity", null).details == "Default Activity")
+
     println("AppPresenceProfileSelfTest: advanced per-app profile policy checks passed")
 }

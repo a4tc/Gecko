@@ -1244,6 +1244,9 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Could not save this app profile", Toast.LENGTH_LONG).show()
                 return@actionButton
             }
+            listOf("label", "details", "state", "type", "streamUrl", "largeImage", "largeTooltip", "smallImage", "smallTooltip", "button1Label", "button1Url", "button2Label", "button2Url", "startedAt", "endsAt", "priority", "accountStatus").forEach {
+                settings.edit().remove(appProfileDraftKey(selectedPackage, it)).apply()
+            }
             updateSources(PresenceEngineService.ACTION_UPDATE_APP_TRACKING)
             Toast.makeText(this, "Advanced profile saved for ${selectedApp.label}", Toast.LENGTH_SHORT).show()
             showPage(PAGE_STUDIO)

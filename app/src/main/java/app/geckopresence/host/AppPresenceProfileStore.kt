@@ -20,10 +20,15 @@ object AppPresenceProfileStore {
         if (!isValidPackageName(packageName)) return null
         val raw = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(key(packageName), null) ?: return null
+        return decodeProfileJson(raw)
+    }
+
+    fun decodeProfileJson(raw: String): AppPresenceProfile? {
         if (raw.length > MAX_PROFILE_JSON_CHARS) return null
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         val label = json.optString("activityLabel").takeIf(String::isNotBlank) ?: return null
-        val details = json.optString("details").takeIf(String::isNotBlank) ?: return null
+        if (!json.has("details") || json.isNull("details")) return null
+        val details = json.optString("details").trim().take(120)
         val state = json.optString("state").takeIf(String::isNotBlank)
         val type = if (json.has("activityType")) {
             PresenceActivityType.fromWireValue(json.optInt("activityType", -1))
@@ -50,7 +55,12 @@ object AppPresenceProfileStore {
         if (!isValidPackageName(packageName)) return false
         val errors = AppPresenceProfilePolicy.validate(profile)
         if (errors.isNotEmpty()) return false
-        val json = JSONObject()
+        val json = encodeProfileJson(profile)
+        return context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(key(packageName), json).commit()
+    }
+
+    fun encodeProfileJson(profile: AppPresenceProfile): String = JSONObject()
             .put("schemaVersion", 2)
             .put("activityLabel", profile.activityLabel.trim())
             .put("details", profile.details.trim())
@@ -66,9 +76,7 @@ object AppPresenceProfileStore {
             .put("accountStatus", profile.accountStatus.orEmpty())
             .put("enabled", profile.enabled)
             .put("updatedAt", System.currentTimeMillis())
-        return context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(key(packageName), json.toString()).commit()
-    }
+            .toString()
 
     fun remove(context: Context, packageName: String): Boolean {
         if (!isValidPackageName(packageName)) return false

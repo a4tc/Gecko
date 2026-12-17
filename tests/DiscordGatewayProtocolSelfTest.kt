@@ -87,6 +87,38 @@ object DiscordGatewayProtocolSelfTest {
         val cleared = DiscordGatewayProtocol.presenceUpdate(null, 1569772369344602173L).data as Map<*, *>
         check((cleared["activities"] as List<*>).isEmpty())
 
+        fun watchingWire(details: String?, state: String?): Map<*, *> {
+            val result = DiscordGatewayProtocol.presenceUpdate(
+                PresenceActivity(name = "Despair", type = PresenceActivityType.WATCHING, details = details, state = state),
+                1569772369344602173L,
+            ).data as Map<*, *>
+            return (result["activities"] as List<*>).single() as Map<*, *>
+        }
+
+        val watchingA = watchingWire("", "")
+        check(watchingA["name"] == "Despair")
+        check(watchingA["details"] == GatewayJsonNull)
+        check(watchingA["state"] == GatewayJsonNull)
+
+        val watchingB = watchingWire("", "lol")
+        check(watchingB["name"] == "Despair")
+        check(watchingB["details"] == GatewayJsonNull)
+        check(watchingB["state"] == "lol")
+
+        val watchingC = watchingWire("lol", "")
+        check(watchingC["name"] == "Despair")
+        check(watchingC["details"] == "lol")
+        check(watchingC["state"] == GatewayJsonNull)
+
+        val sequence1 = watchingWire("DETAILS_A", "STATE_A")
+        val sequence2 = watchingWire("", "STATE_A")
+        val sequence3 = watchingWire("DETAILS_A", "")
+        val sequence4 = watchingWire("", "")
+        check(sequence1["details"] == "DETAILS_A" && sequence1["state"] == "STATE_A")
+        check(sequence2["details"] == GatewayJsonNull && sequence2["state"] == "STATE_A")
+        check(sequence3["details"] == "DETAILS_A" && sequence3["state"] == GatewayJsonNull)
+        check(sequence4["details"] == GatewayJsonNull && sequence4["state"] == GatewayJsonNull)
+
         // Preserve Discord's mp: attachment reference in the outgoing Gateway payload.
         val customStatusUpdate = DiscordGatewayProtocol.presenceUpdate(
             PresenceActivity(
@@ -104,6 +136,7 @@ object DiscordGatewayProtocolSelfTest {
         check(customStatusWire == mapOf(
             "name" to "Custom Status",
             "type" to 4,
+            "details" to GatewayJsonNull,
             "state" to "Taking a break",
         ))
 
@@ -187,7 +220,9 @@ object DiscordGatewayProtocolSelfTest {
             PresenceActivity(name = "Firefox"), 1569772369344602173L, nowMillis = 123L,
         ).data as Map<*, *>
         val minimalActivity = (minimalData["activities"] as List<*>).single() as Map<*, *>
-        check(minimalActivity.keys == setOf("name", "type", "status_display_type"))
+        check(minimalActivity.keys == setOf("name", "type", "status_display_type", "details", "state"))
+        check(minimalActivity["details"] == GatewayJsonNull)
+        check(minimalActivity["state"] == GatewayJsonNull)
         check("application_id" !in minimalActivity)
         check("assets" !in minimalActivity && "buttons" !in minimalActivity && "timestamps" !in minimalActivity)
 

@@ -61,7 +61,7 @@ fun main() {
         defaultDetails = "Listening to music",
         custom = AppPresenceProfile("  ", "  ", "  "),
     )
-    check(partialAppProfile == AppPresenceProfile("Spotify", "Listening to music", null))
+    check(partialAppProfile == AppPresenceProfile("Spotify", "", null))
     val boundedAppProfile = AppPresenceProfilePolicy.resolve(
         appLabel = "A".repeat(100),
         defaultDetails = "D".repeat(180),

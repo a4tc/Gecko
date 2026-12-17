@@ -66,7 +66,7 @@ jobs:
           bash scripts/test-core.sh
           bash scripts/verify-source.sh
 
-      - name: Run Android unit tests and assemble both flavors
+      - name: Test and assemble Android flavors
         run: |
           ./gradlew --no-daemon --stacktrace \
             :app:testSecureDebugUnitTest \

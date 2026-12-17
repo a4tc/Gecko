@@ -27,9 +27,11 @@ object AppPresenceProfilePolicy {
         val safeLabel = PresenceRules.cleanText(custom?.activityLabel, MAX_ACTIVITY_LABEL_LENGTH)
             ?: PresenceRules.cleanText(appLabel, MAX_ACTIVITY_LABEL_LENGTH)
             ?: "Android app"
-        val safeDetails = PresenceRules.cleanText(custom?.details, MAX_DETAILS_LENGTH)
-            ?: PresenceRules.cleanText(defaultDetails, MAX_DETAILS_LENGTH)
-            ?: "Using an app"
+        val safeDetails = if (custom == null) {
+            PresenceRules.cleanText(defaultDetails, MAX_DETAILS_LENGTH) ?: "Using an app"
+        } else {
+            PresenceRules.cleanText(custom.details, MAX_DETAILS_LENGTH).orEmpty()
+        }
         val safeState = PresenceRules.cleanText(custom?.state, MAX_STATE_LENGTH)
         val resolved = custom ?: AppPresenceProfile(safeLabel, safeDetails, null)
         return resolved.copy(
@@ -57,7 +59,6 @@ object AppPresenceProfilePolicy {
         return buildList {
             addAll(candidate.validate())
             if (profile.activityLabel.isBlank()) add("activity name is required")
-            if (profile.details.isBlank()) add("details are required for app profiles")
             if (profile.activityLabel.length > MAX_ACTIVITY_LABEL_LENGTH) add("activity name must be at most 40 characters")
             if (profile.details.length > MAX_DETAILS_LENGTH) add("details must be at most 120 characters")
             if (!profile.state.isNullOrBlank() && profile.state.length > MAX_STATE_LENGTH) add("state must be at most 120 characters")

@@ -71,6 +71,7 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -82,4 +83,5 @@ dependencies {
     implementation("io.ktor:ktor-client-websockets:2.3.13")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
 }

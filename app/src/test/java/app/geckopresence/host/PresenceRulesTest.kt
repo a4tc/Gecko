@@ -1,7 +1,11 @@
 package app.geckopresence.host
 
 import app.geckopresence.host.core.PresenceRules
+import app.geckopresence.host.core.PresenceActivity
 import app.geckopresence.host.core.PresenceActivityMapper
+import app.geckopresence.host.core.PresenceActivityType
+import app.geckopresence.host.core.DiscordGatewayProtocol
+import app.geckopresence.host.core.GatewayJsonNull
 import app.geckopresence.host.core.PresenceUpdate
 import app.geckopresence.host.core.AppActivityRules
 import app.geckopresence.host.core.ForegroundEventKind
@@ -118,6 +122,33 @@ class PresenceRulesTest {
         assertEquals("Focus", noDetails.name)
         assertEquals(null, noDetails.details)
         assertEquals(null, noDetails.state)
+    }
+
+    @Test
+    fun watchingPresenceKeepsNameDetailsAndStateIndependent() {
+        fun wire(details: String?, state: String?) = DiscordGatewayProtocol.presenceUpdate(
+            PresenceActivity("Despair", PresenceActivityType.WATCHING, details, state),
+            1569772369344602173L,
+        ).data
+
+        val noDetailsNoState = (wire("", "") as Map<*, *>)["activities"] as List<*>
+        val onlyState = (wire("", "lol") as Map<*, *>)["activities"] as List<*>
+        val onlyDetails = (wire("lol", "") as Map<*, *>)["activities"] as List<*>
+
+        val noDetailsNoStateWire = noDetailsNoState.single() as Map<*, *>
+        assertEquals("Despair", noDetailsNoStateWire["name"])
+        assertEquals(GatewayJsonNull, noDetailsNoStateWire["details"])
+        assertEquals(GatewayJsonNull, noDetailsNoStateWire["state"])
+
+        val onlyStateWire = onlyState.single() as Map<*, *>
+        assertEquals("Despair", onlyStateWire["name"])
+        assertEquals(GatewayJsonNull, onlyStateWire["details"])
+        assertEquals("lol", onlyStateWire["state"])
+
+        val onlyDetailsWire = onlyDetails.single() as Map<*, *>
+        assertEquals("Despair", onlyDetailsWire["name"])
+        assertEquals("lol", onlyDetailsWire["details"])
+        assertEquals(GatewayJsonNull, onlyDetailsWire["state"])
     }
 
     @Test
