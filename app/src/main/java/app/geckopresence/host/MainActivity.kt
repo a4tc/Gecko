@@ -851,7 +851,7 @@ class MainActivity : Activity() {
         editor.addView(timestampsSection, marginTop(12))
         val deliveryInfo = card()
         deliveryInfo.addView(text("What Discord displays", 16, COLOR_TEXT, true))
-        deliveryInfo.addView(text("The activity type controls the headline. Streaming uses Details; Custom Status uses State. Other fields remain separate metadata.", 13, COLOR_TEXT_SECONDARY), marginTop(8))
+        deliveryInfo.addView(text("Discord formats the headline by activity type. Streaming uses Details; Custom Status uses State. Other fields remain separate metadata.", 13, COLOR_TEXT_SECONDARY), marginTop(8))
         deliveryInfo.addView(text("When a manual override is active, edits validate and publish after a short pause. Gallery artwork is hosted automatically through your configured Discord webhook.", 13, COLOR_MUTED), marginTop(8))
         editor.addView(deliveryInfo, marginTop(12))
         val applyStudio: (Boolean) -> Boolean = applyStudio@{ showConfirmation ->
@@ -1523,7 +1523,8 @@ class MainActivity : Activity() {
 
     private fun buildArtworkUploadSettings() {
         val card = card()
-        card.addView(text("Automatic artwork delivery", 17, COLOR_TEXT, true))
+        card.addView(text("DISCORD ARTWORK", 11, COLOR_ACCENT, true, mono = true))
+        card.addView(text("Automatic artwork delivery", 17, COLOR_TEXT, true), marginTop(8))
         card.addView(
             text(
                 "Gecko hosts artwork through a private Discord webhook that you create once in a server you own: Server Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL. Covers, app icons and Studio images are then uploaded, registered with Discord and refreshed automatically. No third-party image host and no copy-pasting image IDs. Artwork is visible to anyone who obtains its Discord media link.",
