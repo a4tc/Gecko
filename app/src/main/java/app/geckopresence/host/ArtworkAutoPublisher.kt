@@ -15,12 +15,16 @@ import app.geckopresence.host.core.DiscordTokenInputPolicy
 import app.geckopresence.host.core.PresenceAsset
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Resolves app/media/gallery artwork into a Discord media-proxy reference ("mp:...") without any
- * third-party host. Images go to the user's own private webhook, then are registered with Discord's
- * external-assets endpoint. Everything runs on one background thread and never blocks presence tracking.
+ * third-party host. Images go to the user's own private webhook and are converted directly into
+ * Discord media-proxy references. Everything runs on one background thread and never blocks
+ * presence tracking.
  */
 object ArtworkAutoPublisher {
     const val KEY_AUTO_ARTWORK = "artwork_auto_discord_v1"
@@ -30,10 +34,24 @@ object ArtworkAutoPublisher {
     private const val CACHE_PREFIX = "auto:"
     private const val MAX_CACHE_ENTRIES = 200
     private const val MAX_DECODE_EDGE = 1_024
+    private const val MAX_QUEUED_TASKS = 16
 
     private val publishLock = Any()
-    private val executor = Executors.newSingleThreadExecutor { task ->
+    private val executor = ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(MAX_QUEUED_TASKS),
+    ) { task ->
         Thread(task, "gecko-artwork-auto-publisher").apply { isDaemon = true }
+    }
+
+    private fun tryExecute(task: () -> Unit): Boolean = try {
+        executor.execute(task)
+        true
+    } catch (_: RejectedExecutionException) {
+        false
     }
 
     /** Automatic artwork is ON by default and only active once a webhook has been saved. */
@@ -50,10 +68,10 @@ object ArtworkAutoPublisher {
         onResolved: (PresenceAsset?, String?) -> Unit,
     ) {
         val app = context.applicationContext
-        executor.execute {
+        val accepted = tryExecute {
             if (!isEnabled(app)) {
                 onResolved(null, null)
-                return@execute
+                return@tryExecute
             }
             val result = runCatching {
                 val metadata = controller.metadata
@@ -64,6 +82,7 @@ object ArtworkAutoPublisher {
             }.getOrElse { null to "Artwork processing failed · ${it.javaClass.simpleName}" }
             onResolved(result.first, result.second)
         }
+        if (!accepted) onResolved(null, "Artwork queue is busy · try again")
     }
 
     fun resolveApplicationIcon(
@@ -73,10 +92,10 @@ object ArtworkAutoPublisher {
         onResolved: (PresenceAsset?, String?) -> Unit,
     ) {
         val app = context.applicationContext
-        executor.execute {
+        val accepted = tryExecute {
             if (!isEnabled(app)) {
                 onResolved(null, null)
-                return@execute
+                return@tryExecute
             }
             val result = runCatching {
                 loadApplicationIcon(app, packageName)?.let { publishBitmap(app, it, displayName) }
@@ -84,6 +103,7 @@ object ArtworkAutoPublisher {
             }.getOrElse { null to "Application artwork processing failed · ${it.javaClass.simpleName}" }
             onResolved(result.first, result.second)
         }
+        if (!accepted) onResolved(null, "Artwork queue is busy · try again")
     }
 
     /** Resolves a stable "gecko:<gallery id>" reference into a fresh media-proxy reference. */
@@ -93,11 +113,12 @@ object ArtworkAutoPublisher {
         onResolved: (String?, String?) -> Unit,
     ) {
         val app = context.applicationContext
-        executor.execute {
+        val accepted = tryExecute {
             val result = runCatching { resolveGalleryReferenceBlocking(app, galleryId) }
                 .getOrElse { null to "Gallery artwork processing failed · ${it.javaClass.simpleName}" }
             onResolved(result.first, result.second)
         }
+        if (!accepted) onResolved(null, "Artwork queue is busy · try again")
     }
 
     /** For callers that already run on their own worker thread (Gallery / Studio upload). */
@@ -173,7 +194,7 @@ object ArtworkAutoPublisher {
         val reference = json?.optString("mp").orEmpty()
         val messageId = json?.optString("messageId").orEmpty()
         val createdAt = json?.optLong("createdAt") ?: 0L
-        if (!reference.startsWith("mp:") || DiscordArtworkPolicy.toMediaProxyReference(reference.removePrefix("mp:")) == null ||
+        if (!reference.startsWith("mp:") || DiscordArtworkPolicy.toMediaProxyReference(reference) == null ||
             !DiscordArtworkPolicy.isValidMessageId(messageId)
         ) {
             prefs.edit().remove(key).apply()
@@ -242,15 +263,26 @@ object ArtworkAutoPublisher {
     /** Only content:// artwork is opened. HTTP(S) metadata URLs are not fetched implicitly. */
     private fun decodeContentArtwork(context: Context, value: String): Bitmap? {
         val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return null
-        if (!uri.scheme.equals("content", ignoreCase = true)) return null
+        if (!uri.scheme.equals("content", ignoreCase = true) || !uri.toString().startsWith("content://")) return null
+        // Bound provider streams before decoding so a hostile or broken provider cannot stream without limit.
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > ArtworkMediaPolicy.MAX_DISCORD_UPLOAD_BYTES) return null
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+        }.getOrNull() ?: return null
+        if (bytes.isEmpty()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val boundsRead = runCatching {
-            context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
-                true
-            } ?: false
-        }.getOrDefault(false)
-        if (!boundsRead) return null
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (!ArtworkMediaPolicy.hasValidDimensions(bounds.outWidth, bounds.outHeight)) return null
 
         var sampleSize = 1
@@ -262,7 +294,7 @@ object ArtworkAutoPublisher {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         }.getOrNull()?.takeIf { ArtworkMediaPolicy.hasValidDimensions(it.width, it.height) }
     }
 

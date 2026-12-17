@@ -23,4 +23,4 @@ Gecko now uses active-session change notifications and controller callbacks as t
 
 ## Discord artwork boundary
 
-The code uses a public HTTPS Imgur URL for uploaded artwork and sends that external URL as the activity asset. It deliberately does not use `mp:attachments/...` internal references or Kizzy's private proxy/API. The standing public-upload setting is off by default, requires a user-provided Imgur Client-ID, and has an explicit public-visibility disclosure.
+The code posts uploaded artwork to the user's own Discord webhook and converts the returned attachment URL into a Discord `mp:` media-proxy reference. It does not use Imgur, a third-party image host, or Kizzy's private proxy/API. No webhook is configured by default; automatic artwork activates only after the user saves their own webhook URL in Settings.

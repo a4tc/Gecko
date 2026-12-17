@@ -12,17 +12,15 @@ import java.util.UUID
 /**
  * Discord-native artwork transport. No third-party host is involved:
  *  1. POST the image to the user's own private webhook -> signed attachment CDN URL.
- *  2. Register that URL with the app's external-assets endpoint -> media-proxy path ("mp:" reference).
+ *  2. Convert that signed CDN URL into a media-proxy path ("mp:" reference).
  *  3. Optionally delete the webhook message once the reference is obsolete.
  *
- * Step 2 uses the user's Discord credential, the same one the Gateway already holds.
- * It is sent only to discord.com, redirects are disabled, and it is never logged.
+ * All requests go only to discord.com, redirects are disabled, and credentials are never logged.
  */
 object DiscordArtworkUploader {
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 20_000
     private const val MAX_RESPONSE_BYTES = 64 * 1024
-    private const val EXTERNAL_ASSETS_ENDPOINT = "https://discord.com/api/v9/applications/%d/external-assets"
 
     sealed class Result<out T> {
         data class Success<T>(val value: T) : Result<T>()
@@ -54,6 +52,9 @@ object DiscordArtworkUploader {
     }
 
     fun uploadToWebhook(webhookUrl: String, bytes: ByteArray, sha256: String): Result<Hosted> {
+        if (!Regex("^[a-f0-9]{64}$").matches(sha256)) {
+            return Result.Failure("Artwork hash is invalid.")
+        }
         val webhook = DiscordArtworkPolicy.normalizeWebhookUrl(webhookUrl)
             ?: return Result.Failure("Webhook URL is invalid. Use a Discord webhook URL from your own server.")
         if (bytes.isEmpty() || bytes.size > ArtworkMediaPolicy.MAX_DISCORD_UPLOAD_BYTES) {

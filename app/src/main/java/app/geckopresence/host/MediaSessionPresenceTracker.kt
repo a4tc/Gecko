@@ -176,7 +176,9 @@ class MediaSessionPresenceTracker(
             currentStartTimestamp = (System.currentTimeMillis() / 1_000L -
                 (positionMillis.coerceAtLeast(0L) / 1_000L)).coerceAtLeast(1L)
         }
+        val preservedArtwork = if (artworkTrackKey == trackKey) currentPresence?.largeImage else null
         val freshPresence = candidate.copy(
+            largeImage = preservedArtwork,
             startTimestampSeconds = currentStartTimestamp,
             expiresAtEpochMillis = System.currentTimeMillis() + EXPIRY_MS,
         )
@@ -203,12 +205,17 @@ class MediaSessionPresenceTracker(
                         currentPresence = updated
                         onPresence(updated)
                     } else if (!artworkStatus.isNullOrBlank()) {
-                        artworkTrackKey = null
                         artworkRetryAttempt = (artworkRetryAttempt + 1).coerceAtMost(MAX_ARTWORK_RETRY_ATTEMPTS)
-                        val retryDelay = (INITIAL_ARTWORK_RETRY_DELAY_MS * (1L shl (artworkRetryAttempt - 1)))
-                            .coerceAtMost(MAX_ARTWORK_RETRY_DELAY_MS)
-                        nextArtworkAttemptAtEpochMillis = System.currentTimeMillis() + retryDelay
-                        report("$artworkStatus · retry in ${retryDelay / 1_000L}s")
+                        if (artworkRetryAttempt >= MAX_ARTWORK_RETRY_ATTEMPTS) {
+                            // Keep artworkTrackKey so this track is not re-requested until the track changes.
+                            report("$artworkStatus · automatic artwork retries exhausted for this track")
+                        } else {
+                            artworkTrackKey = null
+                            val retryDelay = (INITIAL_ARTWORK_RETRY_DELAY_MS * (1L shl (artworkRetryAttempt - 1)))
+                                .coerceAtMost(MAX_ARTWORK_RETRY_DELAY_MS)
+                            nextArtworkAttemptAtEpochMillis = System.currentTimeMillis() + retryDelay
+                            report("$artworkStatus · retry in ${retryDelay / 1_000L}s")
+                        }
                     }
                 }
             }

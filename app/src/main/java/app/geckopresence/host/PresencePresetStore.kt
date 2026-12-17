@@ -20,9 +20,11 @@ object PresencePresetStore {
     private const val PREFS = "gpb_library"
     private const val KEY_PRESETS = "presence_presets"
     private const val MAX_PRESETS = 40
+    private const val MAX_STORE_JSON_CHARS = 256 * 1024
 
     fun list(context: Context): List<PresencePreset> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PRESETS, "[]") ?: "[]"
+        if (raw.length > MAX_STORE_JSON_CHARS) return emptyList()
         val array = runCatching { JSONArray(raw) }.getOrElse { JSONArray() }
         return buildList {
             for (index in 0 until array.length()) {

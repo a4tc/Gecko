@@ -63,6 +63,7 @@ object ArtworkGalleryStore {
     fun importEditedBytes(context: Context, bytes: ByteArray, displayName: String): ImportResult =
         importBytes(context.applicationContext, bytes, displayName)
 
+    @Synchronized
     private fun importBytes(context: Context, bytes: ByteArray, requestedDisplayName: String): ImportResult {
         val app = context.applicationContext
         val directory = galleryDirectory(app).apply { mkdirs() }
@@ -120,6 +121,7 @@ object ArtworkGalleryStore {
         return ImportResult.Added(artwork)
     }
 
+    @Synchronized
     fun list(context: Context): List<Artwork> = preferences(context).all.entries
         .asSequence().filter { it.key.startsWith(PREFIX) }
         .mapNotNull { (_, value) -> (value as? String)?.let { decode(it) } }
@@ -153,6 +155,7 @@ object ArtworkGalleryStore {
         return target
     }
 
+    @Synchronized
     fun delete(context: Context, id: String): Boolean {
         if (!id.matches(Regex("^[a-f0-9-]{36}$"))) return false
         val app = context.applicationContext

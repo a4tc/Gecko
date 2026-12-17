@@ -50,7 +50,7 @@ The same `PresenceActivityDisplayFormatter` is used for the type-specific headli
 
 ## Artwork policy
 
-Gallery imports remain private by default. Automatic public hosting is a separate standing opt-in with an explicit disclosure that Imgur uploads become public to anyone with their URL. It requires the user's Imgur Client-ID. Gecko uses the fixed Imgur anonymous upload endpoint only; it does not call Discord-internal image-upload endpoints or Kizzy's private relay. Reuse a previously uploaded URL for a SHA-256 duplicate. Detected artwork uses a separate bounded 200-entry URL cache and temporary private staging files, so routine media changes do not consume the user’s 40-item Gallery quota.
+Gallery imports remain private by default. Automatic public hosting is a separate user-configured path through the user's own Discord webhook: the image is posted as a webhook attachment and converted to a Discord `mp:` media-proxy reference. No third-party image host or Gecko server is involved. References expire after 12 hours (`DiscordArtworkPolicy.MP_REFERENCE_TTL_MS`), so Studio and app profiles store a stable `gecko:<id>` local reference and the image is re-hosted and re-registered before expiry. The automatic artwork cache is bounded at 200 entries keyed by SHA-256 and processed in memory, so routine media changes do not consume the user's 40-item Gallery quota; obsolete webhook messages are deleted best-effort.
 
 ## Native Android constraints
 

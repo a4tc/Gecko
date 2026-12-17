@@ -2,6 +2,7 @@ package app.geckopresence.host
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -26,6 +27,7 @@ class BrowserAccessibilityService : AccessibilityService() {
         }
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onServiceConnected() {
         super.onServiceConnected()
         val filter = IntentFilter(ACTION_RECONFIGURE)
@@ -135,16 +137,22 @@ class BrowserAccessibilityService : AccessibilityService() {
     /** Address fields only; never scrape generic text from browser page content. */
     private fun findAddressFieldText(root: AccessibilityNodeInfo): String? {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
-        // Caller owns and recycles the root node; children are recycled here.
-        for (index in 0 until root.childCount) root.getChild(index)?.let(queue::addLast)
-        val rootResourceId = root.viewIdResourceName.orEmpty().lowercase()
-        var found: String? = null
-        if (ADDRESS_FIELD_MARKERS.any(rootResourceId::contains)) {
-            val candidate = root.text?.toString() ?: root.contentDescription?.toString()
-            if (PresenceRules.extractPublicWebHost(candidate) != null) found = candidate
-        }
         var inspected = 0
+        var found: String? = null
+        fun enqueueChildren(node: AccessibilityNodeInfo) {
+            for (index in 0 until node.childCount) {
+                if (inspected + queue.size >= MAX_NODES) break
+                node.getChild(index)?.let(queue::addLast)
+            }
+        }
+        // Caller owns and recycles the root node; children are recycled here.
         try {
+            val rootResourceId = root.viewIdResourceName.orEmpty().lowercase()
+            if (ADDRESS_FIELD_MARKERS.any(rootResourceId::contains)) {
+                val candidate = root.text?.toString() ?: root.contentDescription?.toString()
+                if (PresenceRules.extractPublicWebHost(candidate) != null) found = candidate
+            }
+            enqueueChildren(root)
             while (queue.isNotEmpty() && inspected < MAX_NODES && found == null) {
                 val node = queue.removeFirst()
                 inspected += 1
@@ -158,11 +166,7 @@ class BrowserAccessibilityService : AccessibilityService() {
                             found = candidate
                         }
                     }
-                    if (found == null) {
-                        for (index in 0 until node.childCount) {
-                            node.getChild(index)?.let(queue::addLast)
-                        }
-                    }
+                    if (found == null) enqueueChildren(node)
                 } finally {
                     node.recycle()
                 }

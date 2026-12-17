@@ -11,9 +11,7 @@ Gecko 0.6.5 removed the Discord Social SDK AAR, JNI bridge, CMake project, and n
 
 ## Artwork hosting references (0.6.6)
 
-- Cloudflare Workers documentation defines the HTTPS Worker request boundary; Cloudflare R2 bindings store the object bytes. The Worker uses a user's own `GECKO_UPLOAD_TOKEN` secret and their own bucket binding.
-- R2 public delivery uses a user-configured custom domain. The URL is public to anyone who obtains it so Discord can retrieve the image; the Worker itself does not expose an object-list/read/delete API.
-- Gecko's Android UI accepts the user's Worker endpoint, public asset origin and upload token. It stores only non-secret URLs in normal preferences and stores the token as AES-GCM ciphertext using a dedicated Android Keystore key and AAD domain.
-- `ArtworkUploadPolicy` validates HTTPS Worker endpoints, public DNS hosts, asset URL paths and content-addressed hashes. `CloudflareArtworkUploader` enforces size, MIME/signature, response-size, response-hash and configured-origin checks and disables redirects.
-- `GET /v1/verify` allows the app to authenticate the configured Worker without returning the secret. `POST /v1/upload` receives raw image bytes and stores the SHA-256-addressed object.
-- Existing Imgur URL records remain readable for migration/backwards compatibility; new Android Gallery, Studio and automatic artwork uploads use the configured Cloudflare Worker.
+- The Discord artwork transport uses the user's own Discord webhook: `POST` the image as a multipart attachment to the webhook execute endpoint, then convert the returned signed `cdn.discordapp.com` attachment URL into an `mp:` media-proxy reference. No third-party image host, Worker, or Gecko server is involved.
+- `DiscordArtworkUploader` pins `discord.com`, disables redirects, bounds connect/read timeouts and response bytes (64 KB), validates the returned message ID and attachment CDN host, and deletes obsolete webhook messages best-effort.
+- Studio and app profiles persist a stable `gecko:<id>` local reference. `ArtworkAutoPublisher` re-hosts and re-registers the image before the 12-hour media-proxy reference TTL expires, with a bounded 200-entry SHA-256 URL cache and in-memory bitmap processing.
+- The webhook URL is stored as AES-GCM ciphertext under a dedicated Android Keystore key (`ArtworkUploadCredentialVault`); automatic artwork defaults on but is inactive until a webhook is saved. Legacy Imgur URL records remain readable for migration/backwards compatibility.

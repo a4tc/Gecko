@@ -4,7 +4,8 @@ import java.net.URI
 
 /**
  * Pure rules for the Discord-native artwork path:
- * private webhook upload -> attachment CDN URL -> external-assets media-proxy path -> "mp:" reference.
+ * private webhook upload -> signed attachment CDN URL -> media-proxy reference ("mp:").
+ * Legacy external-assets paths ("mp:external/...") remain accepted for older stored records.
  *
  * Attachment CDN URLs are signed and expire, so a resolved "mp:" reference is treated as
  * time-limited and re-created after [MP_REFERENCE_TTL_MS]. Studio and app profiles therefore store a
