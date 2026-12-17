@@ -53,7 +53,16 @@ class DiscordLoginActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             filterTouchesWhenObscured = true
-            setBackgroundColor(Color.rgb(16, 18, 24))
+            setBackgroundColor(getColor(R.color.screen_bg))
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom,
+                )
+                insets
+            }
         }
         val web = WebView(this).apply {
             settings.apply {
@@ -88,20 +97,25 @@ class DiscordLoginActivity : Activity() {
 
         statusView = TextView(this).apply {
             text = "Sign in to Discord, wait for the app to load, then press Import."
-            setTextColor(Color.LTGRAY)
+            setTextColor(getColor(R.color.text_secondary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(dp(12), dp(8), dp(12), dp(8))
+            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         root.addView(statusView)
 
         importButton = Button(this).apply {
             text = "IMPORT SESSION TO ANDROID KEYSTORE"
+            minHeight = dp(48)
+            setTextColor(getColor(R.color.screen_bg))
+            setBackgroundColor(getColor(R.color.signal_yellow))
             isEnabled = false
             setOnClickListener { startImport() }
         }
         root.addView(importButton)
         root.addView(Button(this).apply {
             text = "CANCEL"
+            minHeight = dp(48)
             setOnClickListener {
                 setResult(RESULT_CANCELED)
                 finish()

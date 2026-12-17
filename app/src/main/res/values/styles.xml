@@ -6,7 +6,6 @@
         <item name="android:colorControlActivated">@color/signal_yellow</item>
         <item name="android:colorControlHighlight">#55C8FF24</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowBackground">@color/screen_bg</item>
         <item name="android:navigationBarColor">@color/screen_bg</item>

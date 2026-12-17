@@ -1,6 +1,7 @@
 package app.geckopresence.host
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.DatePickerDialog
@@ -90,6 +91,8 @@ class MainActivity : Activity() {
     private val pageHistory = java.util.ArrayDeque<String>()
     private var receiverRegistered = false
     private var artworkPreviewExecutor: java.util.concurrent.ExecutorService? = null
+    private var studioSyncHandler: Handler? = null
+    private var studioSyncTask: Runnable? = null
     @Volatile private var artworkUploadInProgress = false
     @Volatile private var artworkImportInProgress = false
 
@@ -113,11 +116,15 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        studioSyncHandler?.removeCallbacksAndMessages(null)
+        studioSyncHandler = null
+        studioSyncTask = null
         artworkPreviewExecutor?.shutdownNow()
         artworkPreviewExecutor = null
         super.onDestroy()
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onStart() {
         super.onStart()
         if (!receiverRegistered) {
@@ -230,7 +237,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(2), 0, 0)
         })
         header.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val version = text("ANDROID\n0.6.6", 9, COLOR_MUTED, true, mono = true).apply {
+        val version = text("ANDROID\n0.6.6", 10, COLOR_MUTED, true, mono = true).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
         header.addView(version)
@@ -288,15 +295,16 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
+                isSelected = selected
                 setPadding(dp(3), dp(3), dp(3), dp(3))
                 setBackgroundColor(if (selected) COLOR_BACKGROUND else Color.TRANSPARENT)
-                contentDescription = "Open $label"
+                contentDescription = if (selected) "Open $label, selected" else "Open $label"
                 setOnClickListener { showPage(destination) }
             }
             item.addView(View(this).apply {
                 setBackgroundColor(if (selected) COLOR_ACCENT else Color.TRANSPARENT)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
-            item.addView(text(label, 9, if (selected) COLOR_ACCENT else COLOR_MUTED, true, mono = true).apply {
+            item.addView(text(label, 10, if (selected) COLOR_ACCENT else COLOR_MUTED, true, mono = true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(8), 0, dp(3))
             })
@@ -331,9 +339,15 @@ class MainActivity : Activity() {
     private fun buildDashboard() {
         pageContent.addView(sectionTitle("LIVE SIGNAL", "Current publisher state and active source"))
         val statusCard = card()
-        engineStatus = text("ENGINE / ${runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED")}", 12, COLOR_ACCENT, true, mono = true)
-        discordStatus = text("GATEWAY / ${runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED")}", 12, COLOR_TEXT, true, mono = true)
-        statusMessage = text(runtime.getString(PresenceEngineService.KEY_STATUS_MESSAGE, "Turn on to start local detection and connect Discord.").orEmpty(), 12, COLOR_MUTED)
+        engineStatus = text("ENGINE / ${runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED")}", 12, COLOR_ACCENT, true, mono = true).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        discordStatus = text("GATEWAY / ${runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED")}", 12, COLOR_TEXT, true, mono = true).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        statusMessage = text(runtime.getString(PresenceEngineService.KEY_STATUS_MESSAGE, "Turn on to start local detection and connect Discord.").orEmpty(), 12, COLOR_MUTED).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         statusCard.addView(engineStatus)
         statusCard.addView(discordStatus, marginTop(8))
         statusCard.addView(statusMessage, marginTop(12))
@@ -600,12 +614,12 @@ class MainActivity : Activity() {
             showPresenceTimestampPicker("Choose start date and time", startsAt.text.toString().toLongOrNull()) {
                 startsAt.setText(it.toString())
             }
-        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
         startActions.addView(actionButton("SET NOW", false) {
             startsAt.setText((System.currentTimeMillis() / 1_000L).toString())
-        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
         startActions.addView(actionButton("CLEAR", false) { startsAt.setText("") },
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
         timestampsSection.addView(startActions, marginTop(6))
         timestampsSection.addView(endTimestampValue, marginTop(12))
         val endActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -613,9 +627,9 @@ class MainActivity : Activity() {
             showPresenceTimestampPicker("Choose end date and time", endsAt.text.toString().toLongOrNull()) {
                 endsAt.setText(it.toString())
             }
-        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
         endActions.addView(actionButton("CLEAR END", false) { endsAt.setText("") },
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
         timestampsSection.addView(endActions, marginTop(6))
         val artworkSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val buttonsSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -870,12 +884,13 @@ class MainActivity : Activity() {
             if (showConfirmation && engineRunning) Toast.makeText(this, "Manual Rich Presence applied", Toast.LENGTH_SHORT).show()
             true
         }
-        val studioSyncHandler = Handler(Looper.getMainLooper())
+        studioSyncHandler?.removeCallbacksAndMessages(null)
+        val studioSyncHandler = Handler(Looper.getMainLooper()).also { this@MainActivity.studioSyncHandler = it }
         val studioSyncTask = Runnable {
             if (settings.getBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false)) {
                 applyStudio(false)
             }
-        }
+        }.also { this@MainActivity.studioSyncTask = it }
         scheduleStudioSync = {
             if (settings.getBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false)) {
                 studioSyncHandler.removeCallbacks(studioSyncTask)
@@ -894,7 +909,6 @@ class MainActivity : Activity() {
         editor.addView(actionButton("SAVE TO LIBRARY", false) { showSavePresetDialog(name.text.toString(), details.text.toString(), state.text.toString()) }, marginTop(8))
         pageContent.addView(editor)
         updatePreview()
-        scheduleStudioSync()
         buildAppProfileEditor()
     }
 
@@ -987,11 +1001,11 @@ class MainActivity : Activity() {
                 startField.setText(it.toString())
                 profileStartValue.text = "START · ${formatPresenceTimestamp(it)}"
             }
-        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
         profileStartActions.addView(actionButton("CLEAR", false) {
             startField.setText("")
             profileStartValue.text = "START · Not set (use app detection time)"
-        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
         profileTimestamps.addView(profileStartActions, marginTop(6))
         profileTimestamps.addView(profileEndValue, marginTop(12))
         val profileEndActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1000,11 +1014,11 @@ class MainActivity : Activity() {
                 endField.setText(it.toString())
                 profileEndValue.text = "END · ${formatPresenceTimestamp(it)}"
             }
-        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
         profileEndActions.addView(actionButton("CLEAR END", false) {
             endField.setText("")
             profileEndValue.text = "END · Not set"
-        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
         profileTimestamps.addView(profileEndActions, marginTop(6))
         val priorityField = field("priority", "Priority override · 0–1000 (blank = source default)", stored?.priorityOverride?.toString().orEmpty(), 4, numberInput)
         val statusKey = appProfileDraftKey(selectedPackage, "accountStatus")
@@ -1274,7 +1288,7 @@ class MainActivity : Activity() {
         presets.forEach { preset ->
             val entry = card()
             entry.addView(text(preset.label, 14, COLOR_TEXT, true))
-            entry.addView(text("PRESET ID · ${preset.id}", 9, COLOR_MUTED, mono = true), marginTop(5))
+            entry.addView(text("PRESET ID · ${preset.id}", 10, COLOR_MUTED, mono = true), marginTop(5))
             entry.addView(actionButton("COPY PRESET ID", false) { copyText(preset.id, "Preset ID copied") }, marginTop(4))
             val presetArtworkRef = runCatching {
                 org.json.JSONObject(preset.advancedFieldsJson).optString(KEY_STUDIO_DRAFT_LARGE_IMAGE)
@@ -1450,7 +1464,7 @@ class MainActivity : Activity() {
                 return@actionButton
             }
             Toast.makeText(this, "Testing the full artwork path…", Toast.LENGTH_SHORT).show()
-            Thread({
+            runBackground("gecko-artwork-test", { Toast.makeText(this, "Artwork test failed", Toast.LENGTH_LONG).show() }) {
                 val bitmap = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(COLOR_ACCENT)
                 val bytes = java.io.ByteArrayOutputStream().use { out ->
@@ -1499,7 +1513,7 @@ class MainActivity : Activity() {
                     showPage(PAGE_DEVELOPER)
                     renderDeveloperStatus()
                 }
-            }, "gecko-artwork-test").start()
+            }
         }, marginTop(8))
 
         card.addView(actionButton("REMOVE WEBHOOK", false) {
@@ -1544,11 +1558,11 @@ class MainActivity : Activity() {
                 actions.addView(actionButton("USE LARGE", false) {
                     settings.edit().putString("studio_draft_large_image", localRef).apply()
                     showPage(PAGE_STUDIO)
-                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(5) })
+                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(5) })
                 actions.addView(actionButton("USE SMALL", false) {
                     settings.edit().putString("studio_draft_small_image", localRef).apply()
                     showPage(PAGE_STUDIO)
-                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(5) })
+                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(5) })
                 gallery.addView(actions, marginTop(6))
                 gallery.addView(actionButton("DELETE ARTWORK", false) {
                     AlertDialog.Builder(this)
@@ -1595,7 +1609,9 @@ class MainActivity : Activity() {
         if (artworkImportInProgress) return
         artworkImportInProgress = true
         Toast.makeText(this, "Preparing artwork editor…", Toast.LENGTH_SHORT).show()
-        Thread({
+        runBackground("gecko-artwork-import", {
+            finishArtworkImport(ArtworkGalleryStore.ImportResult.Rejected("Artwork processing failed. Try a different image."))
+        }) {
             val bytes = readArtworkBytes(uri)
             val format = bytes?.let(app.geckopresence.host.core.ArtworkMediaPolicy::detectImage)
             if (bytes == null || format == null) {
@@ -1604,7 +1620,7 @@ class MainActivity : Activity() {
                         "Could not read the image. Supported formats are JPEG, PNG, WebP and GIF, up to 50 MiB.",
                     ))
                 }
-                return@Thread
+                return@runBackground
             }
             if (format.extension == "gif") {
                 val result = ArtworkGalleryStore.importEditedBytes(this, bytes, uri.lastPathSegment ?: "Animated GIF")
@@ -1614,7 +1630,7 @@ class MainActivity : Activity() {
                         finishArtworkImport(result)
                     }
                 }
-                return@Thread
+                return@runBackground
             }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -1622,7 +1638,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     finishArtworkImport(ArtworkGalleryStore.ImportResult.Rejected("Image dimensions are invalid or exceed 40 megapixels."))
                 }
-                return@Thread
+                return@runBackground
             }
             var sampleSize = 1
             while (bounds.outWidth / sampleSize > 2_048 || bounds.outHeight / sampleSize > 2_048) sampleSize *= 2
@@ -1634,7 +1650,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     finishArtworkImport(ArtworkGalleryStore.ImportResult.Rejected("The selected image could not be decoded."))
                 }
-                return@Thread
+                return@runBackground
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) {
@@ -1645,7 +1661,7 @@ class MainActivity : Activity() {
                     showArtworkCropDialog(bitmap, uri.lastPathSegment ?: "Edited artwork")
                 }
             }
-        }, "gecko-artwork-import").start()
+        }
     }
 
     private fun readArtworkBytes(uri: Uri): ByteArray? = runCatching {
@@ -1675,11 +1691,11 @@ class MainActivity : Activity() {
         content.addView(text("Drag to position · pinch to zoom · crop is square", 11, COLOR_MUTED), marginTop(8))
         val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         modes.addView(actionButton("FIT", false) { cropView.setMode(ArtworkCropView.Mode.FIT) },
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(4) })
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
         modes.addView(actionButton("FILL", false) { cropView.setMode(ArtworkCropView.Mode.FILL) },
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
         modes.addView(actionButton("ORIGINAL", false) { cropView.setMode(ArtworkCropView.Mode.ORIGINAL) },
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginStart = dp(4) })
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
         content.addView(modes, marginTop(8))
         var accepted = false
         val dialog = AlertDialog.Builder(this)
@@ -1704,7 +1720,9 @@ class MainActivity : Activity() {
                 }
                 accepted = true
                 dialog.dismiss()
-                Thread({
+                runBackground("gecko-artwork-crop-save", {
+                    finishArtworkImport(ArtworkGalleryStore.ImportResult.Rejected("Artwork processing failed. Try a different image."))
+                }) {
                     val scaled = if (maxOf(cropped.width, cropped.height) > 1_024) {
                         val ratio = 1_024f / maxOf(cropped.width, cropped.height)
                         Bitmap.createScaledBitmap(cropped, (cropped.width * ratio).toInt().coerceAtLeast(1),
@@ -1726,7 +1744,7 @@ class MainActivity : Activity() {
                     ) ArtworkGalleryStore.ImportResult.Rejected("Cropped image is still larger than 8 MiB. Zoom out or use a simpler image.")
                     else ArtworkGalleryStore.importEditedBytes(this, finalBytes, displayName)
                     runOnUiThread { if (!isFinishing && !isDestroyed) finishArtworkImport(result) }
-                }, "gecko-artwork-crop-save").start()
+                }
             }
         }
         dialog.show()
@@ -1762,7 +1780,7 @@ class MainActivity : Activity() {
             return
         }
         // Verify hosting in the background so a broken webhook is reported now, not silently later.
-        Thread({
+        runBackground("gecko-artwork-verify", { Toast.makeText(this, "Artwork hosting check failed", Toast.LENGTH_LONG).show() }) {
             val (hosted, error) = ArtworkAutoPublisher.resolveGalleryReferenceBlocking(this, artwork.id)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -1772,7 +1790,7 @@ class MainActivity : Activity() {
                     Toast.LENGTH_LONG,
                 ).show()
             }
-        }, "gecko-artwork-verify").start()
+        }
     }
 
     private fun clearPendingArtworkSelection() {
@@ -1831,6 +1849,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun runBackground(name: String, onFailure: (() -> Unit)? = null, block: () -> Unit) {
+        Thread({
+            try {
+                block()
+            } catch (error: Exception) {
+                Log.e(TAG, "Background task failed ($name: ${error.javaClass.simpleName}): ${app.geckopresence.host.core.SensitiveDataRedactor.redact(error.message.orEmpty())}")
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    onFailure?.invoke()
+                }
+            }
+        }, name).apply { isDaemon = true }.start()
     }
 
     private fun artworkPreviewExecutor(): java.util.concurrent.ExecutorService {
@@ -1904,7 +1936,8 @@ class MainActivity : Activity() {
             marginTop(8),
         )
 
-        if (!DiscordWebViewIsolation.isAvailable()) {
+        val isolationAvailable = DiscordWebViewIsolation.isAvailable()
+        if (!isolationAvailable) {
             credentialCard.addView(
                 text("SECURE SIGN-IN DISABLED: this Android runtime could not establish an isolated WebView data directory.", 11, COLOR_MUTED),
                 marginTop(8),
@@ -1927,6 +1960,8 @@ class MainActivity : Activity() {
                 }
                 .show()
         }
+        loginButton.isEnabled = isolationAvailable
+        loginButton.alpha = if (isolationAvailable) 1f else 0.45f
         credentialCard.addView(loginButton, marginTop(10))
         credentialCard.addView(actionButton("REMOVE STORED CREDENTIAL", false) {
             AlertDialog.Builder(this)
@@ -2174,10 +2209,11 @@ class MainActivity : Activity() {
             .setView(container)
             .setNegativeButton("CANCEL", null)
             .setPositiveButton("SAVE") { _, _ ->
-                if (name.isBlank()) {
-                    Toast.makeText(this, "Activity name is required", Toast.LENGTH_SHORT).show()
+                val presetName = label.text.toString().trim()
+                if (presetName.isBlank()) {
+                    Toast.makeText(this, "Preset name is required", Toast.LENGTH_SHORT).show()
                 } else {
-                    PresencePresetStore.save(this, label.text.toString(), name, details, state, captureAdvancedStudioDraft())
+                    PresencePresetStore.save(this, presetName, name, details, state, captureAdvancedStudioDraft())
                     Toast.makeText(this, "Preset saved locally", Toast.LENGTH_SHORT).show()
                     if (activePage == PAGE_LIBRARY) showPage(PAGE_LIBRARY)
                 }
