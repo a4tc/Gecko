@@ -132,5 +132,20 @@ fun main() {
     check(PresenceSourceArbiter.winner(mapOf("web" to expiring), 999L) != null)
     check(PresenceSourceArbiter.winner(mapOf("web" to expiring), 1_000L) == null)
     check(PresenceSourceArbiter.winner(mapOf("web" to browserCandidate), 99_999L) != null)
+
+    val mediaCandidate = browserCandidate.copy(source = "media.session", sourceType = "media-session", name = "Media", priority = 98)
+    val fourCandidates = mapOf(
+        "duplicate-a" to browserCandidate.copy(source = "app-a", sourceType = "android-app", name = "Duplicate", priority = 97),
+        "duplicate-b" to browserCandidate.copy(source = "app-b", sourceType = "android-app", name = "Duplicate", priority = 90),
+        "browser" to browserCandidate.copy(source = "browser", sourceType = "website", name = "Browser", priority = 85),
+        "media" to mediaCandidate,
+        "manual" to browserCandidate.copy(source = "manual", sourceType = "manual", name = "Manual", priority = 100),
+    )
+    val selected = PresenceSourceArbiter.select(fourCandidates, 99_999L)
+    check(selected.size == 4)
+    check(selected.map { it.source } == listOf("manual", "media.session", "app-a", "browser"))
+    check(PresenceSourceArbiter.select(mapOf("expired" to expiring), 1_000L).isEmpty())
+    check(PresenceSourceArbiter.select(fourCandidates, 99_999L, 5).size == 4)
+
     println("PresenceRulesSelfTest: core policy checks passed")
 }

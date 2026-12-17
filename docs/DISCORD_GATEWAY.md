@@ -38,6 +38,12 @@ Per-app profiles can override activity type, label, details, state, stream URL, 
 
 Artwork supports application asset keys, public HTTPS image URLs, and Gecko gallery uploads. Gallery uploads are posted to the user's own Discord webhook and converted into `mp:` media-proxy references. At the Gateway serialization boundary, Gecko converts those internal references to `https://media.discordapp.net/...` URLs before sending the Activity Update; Discord returns `mp:` references in Gateway events. Signed attachment URLs expire, so Gecko refreshes cached references before the 12-hour TTL and deletes obsolete webhook messages best-effort.
 
+## Experimental multi-activity behavior
+
+Multi-Activity Mode is OFF by default and opt-in under Settings > Experimental. ON selects eligible, unexpired app, media, browser, and manual candidates deterministically, removes duplicate mapped activities, and caps the list at four. The highest-ranked candidate controls account status.
+
+The protocol sends the selected list in one `activities` array. Oversized or invalid multi-activity payloads retry the top-ranked activity only. This is a local fallback, not proof Discord accepted or rendered the payload. Normal-user Gateway automation remains undocumented and unsupported; the UI warns about account-policy and client-rendering risk before opt-in.
+
 ## Dependencies
 
 - Ktor 2.3.13: `ktor-client-core`, `ktor-client-cio`, `ktor-client-websockets`.

@@ -433,12 +433,12 @@ class MainActivity : Activity() {
         statusCard.addView(runtimeToggleButton, marginTop(16))
         pageContent.addView(statusCard)
 
-        pageContent.addView(sectionTitle("Current activity", "Local winner · Discord delivery shown separately"), marginTop(24))
+        pageContent.addView(sectionTitle("Current activity", "LOCAL ACTIVITY PREVIEW · Discord delivery shown separately"), marginTop(24))
         val previewCard = card()
-        previewCard.addView(text("ACTIVITY PREVIEW", 11, COLOR_CYAN, true, mono = true))
+        previewCard.addView(text("LOCAL ACTIVITY PREVIEW", 11, COLOR_CYAN, true, mono = true))
         currentActivity = text(runtime.getString(PresenceEngineService.KEY_PRESENCE_PREVIEW, "No active source").orEmpty(), 18, COLOR_TEXT, true)
         previewCard.addView(currentActivity, marginTop(10))
-        previewCard.addView(text("This is the current local winner. A preview does not confirm Discord delivery.", 13, COLOR_MUTED), marginTop(8))
+        previewCard.addView(text("This preview is local candidate state. A preview does not confirm Discord delivery.", 13, COLOR_MUTED), marginTop(8))
         pageContent.addView(previewCard)
 
         pageContent.addView(sectionTitle("Detection", "Signals Gecko can currently observe"), marginTop(24))
@@ -2040,6 +2040,18 @@ class MainActivity : Activity() {
             permissions.addView(text("This secure build does not declare the elevated permissions required by automation sources.", 13, COLOR_MUTED), marginTop(8))
         }
         pageContent.addView(permissions, marginTop(12))
+
+        pageContent.addView(text("Experimental", 18, COLOR_TEXT, true), marginTop(24))
+        val experimental = card()
+        experimental.addView(text("UNSUPPORTED DISCORD USER-SESSION AUTOMATION", 11, COLOR_MAGENTA, true, mono = true))
+        experimental.addView(text("Discord may ignore or reject stacked activities. Enabling this sends up to four local candidates in one unsupported normal-user Gateway update.", 12, COLOR_MUTED), marginTop(8))
+        addSwitch(experimental, "Enable Multi-Activity Mode", PresenceEngineService.KEY_MULTI_ACTIVITY_ENABLED, false) {
+            sendBroadcast(
+                Intent(PresenceEngineService.ACTION_REFRESH_PRESENCE).setPackage(packageName),
+                PresenceEngineService.INTERNAL_BROADCAST_PERMISSION,
+            )
+        }
+        pageContent.addView(experimental, marginTop(8))
 
         pageContent.addView(text("Diagnostics & tools", 18, COLOR_TEXT, true), marginTop(24))
         val diagnostics = card()

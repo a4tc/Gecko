@@ -68,6 +68,25 @@ object DiscordGatewayProtocolSelfTest {
         val assets = wireActivity["assets"] as Map<*, *>
         check(assets["large_image"] == "https://cdn.example/large.webp")
 
+        val multiUpdate = DiscordGatewayProtocol.presenceUpdateMany(
+            listOf(PresenceActivity(name = "Firefox"), PresenceActivity(name = "Spotify", type = PresenceActivityType.LISTENING)),
+            1569772369344602173L,
+            nowMillis = 1_700_000_000_000L,
+        )
+        val multiData = multiUpdate.data as Map<*, *>
+        val multiWire = multiData["activities"] as List<*>
+        check(multiWire.size == 2)
+        check((multiWire[0] as Map<*, *>)["name"] == "Firefox")
+        check((multiWire[1] as Map<*, *>)["type"] == PresenceActivityType.LISTENING.wireValue)
+        check(runCatching {
+            DiscordGatewayProtocol.presenceUpdateMany(
+                List(5) { PresenceActivity(name = "Activity $it") },
+                1569772369344602173L,
+            )
+        }.isFailure)
+        val cleared = DiscordGatewayProtocol.presenceUpdate(null, 1569772369344602173L).data as Map<*, *>
+        check((cleared["activities"] as List<*>).isEmpty())
+
         // Preserve Discord's mp: attachment reference in the outgoing Gateway payload.
         val customStatusUpdate = DiscordGatewayProtocol.presenceUpdate(
             PresenceActivity(
