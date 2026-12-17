@@ -1,66 +1,37 @@
 # Gecko Presence — Visual System
 
+The current visual and component system lives in [`../DESIGN.md`](../DESIGN.md). This file records app-specific behavior invariants for the UI implementation.
+
 ## Product promise
 
-Gecko turns selected Android signals into one Discord activity. The interface should make three things immediately understandable: whether Gecko is on, which source currently owns the activity, and what Discord is expected to display.
+Gecko turns selected Android signals into one Discord activity. The interface must distinguish local runtime state, the winning activity preview, and Discord Gateway delivery state.
 
-## Visual direction
+## Navigation
 
-**Signal Deck / Cyberpunk Utility** combines an ink-dark technical surface, acid-lime primary actions, cyan information accents, and restrained magenta danger/secondary states. The world is inspired by neon-noir anime title cards and instrument panels, but the UI remains a legible Android utility rather than an illustration.
+Compact phones use five primary destinations: Home, Sources, Studio, Library, and Settings. On medium and expanded widths, navigation adapts to a rail. Automation and Developer Console remain secondary Settings routes. App profiles remain inside Studio; artwork and presets remain grouped in Library. Android system Back remains authoritative.
 
-- Background: `#060A13`
-- Surface: `#101725`
-- Primary action: `#C8FF24`
-- Information accent: `#00D8F5`
-- Destructive / Turn Off accent: `#FF3D9A`
-- Success: `#58F7A7`
-- Primary text: `#F4F7FC`
-- Secondary text: `#CBD5E1`
-- Muted text: `#95A9BE`
-- Surface outline: `#426B86`
+## Runtime
 
-## Typography and hierarchy
+Home owns the single runtime action. Turn On starts the foreground service and requests Gateway connection together. Turn Off stops the service, detectors, and Gateway. No separate Connect/Disconnect control belongs in Developer Console.
 
-- Use the Android system sans family for activity titles, controls and body copy.
-- Use monospace only for short technical labels, source identifiers, timestamps and diagnostics.
-- Screen title: approximately 19sp; body: 12–14sp; metadata labels: 10–11sp.
-- Use uppercase for short operational labels, not for paragraphs.
-- Keep source status and Gateway status as separate facts; a local preview never implies Discord accepted the payload.
+Source preferences can be edited while runtime is off. They do not start a partial engine; saved preferences take effect the next time Turn On starts Gecko.
 
-## Navigation and interaction
+## Studio and profiles
 
-Compact phones use five bottom destinations: Home, Sources, Studio, Library and Settings. Automation priorities and Developer Console are secondary routes under Settings. The Android system Back gesture remains authoritative.
+Studio preserves every current presence field and validation rule. Its preview stays local and does not imply Discord accepted a payload. When a manual override is active, edits validate, persist, and republish after the existing 700ms debounce. When runtime is off, edits remain a draft until Turn On.
 
-The Home screen owns the single runtime control. It changes between **TURN ON** and **TURN OFF**. Turn On starts the foreground service and requests Gateway connection in one user action. Turn Off stops the whole service, including detectors and Gateway. No second Connect/Disconnect control is presented in Developer Console.
+The preview keeps activity type, formatted headline, details, state, elapsed/countdown/range, platform, up to two action labels, account status, large artwork, and optional small artwork distinct.
 
-Source preferences can be edited while the runtime is off; they do not start a partially running engine. The saved preferences take effect the next time Turn On starts Gecko.
+## Artwork and privacy
 
-## Studio preview
+Gallery imports stay private by default. Automatic public hosting remains a separate opt-in through the user's Discord webhook. Gecko uploads the image as a webhook attachment and uses Discord's `mp:` media-proxy reference; it does not add a third-party host. Stable `gecko:<id>` references continue to be re-hosted before the 12-hour reference expiry. Automatic artwork cache remains bounded at 200 SHA-256 keyed entries and does not consume the user's 40-item Gallery quota.
 
-The Studio card approximates Discord's activity row:
+The Discord session import remains an isolated WebView flow, not OAuth2. The credential remains encrypted locally with Android Keystore and must never appear in UI logs or copy actions.
 
-- one large image on the left;
-- optional small image overlaid at its lower-right corner;
-- activity type and formatted headline;
-- details, state and start time kept as separate fields;
-- up to two action-button labels;
-- account status shown as metadata.
+## Native constraints
 
-The same `PresenceActivityDisplayFormatter` is used for the type-specific headline. Once a manual override has been applied, editing fields debounces, validates, persists and republishes the updated draft after 700ms. While the runtime is off, Studio stores the draft and asks the user to turn Gecko on before publishing.
-
-## Artwork policy
-
-Gallery imports remain private by default. Automatic public hosting is a separate user-configured path through the user's own Discord webhook: the image is posted as a webhook attachment and converted to a Discord `mp:` media-proxy reference. No third-party image host or Gecko server is involved. References expire after 12 hours (`DiscordArtworkPolicy.MP_REFERENCE_TTL_MS`), so Studio and app profiles store a stable `gecko:<id>` local reference and the image is re-hosted and re-registered before expiry. The automatic artwork cache is bounded at 200 entries keyed by SHA-256 and processed in memory, so routine media changes do not consume the user's 40-item Gallery quota; obsolete webhook messages are deleted best-effort.
-
-## Native Android constraints
-
-- Keep native Android navigation, switches, dialogs, system settings hand-offs and touch feedback.
-- Preserve safe-area/system insets and IME resizing.
-- Interactive targets should remain at least 48dp high.
-- Text uses sp and should remain readable at large system font scales.
-- Avoid iOS-only gestures or controls; the iPhone reference is limited to visual restraint, rhythm and polish.
-- No new UI framework dependency is introduced by this pass; the app remains native Android Views.
-
-## Reference concept
-
-`design-reference/gecko-cyberpunk-screens.png` is an art-direction reference for Home, Studio and Sources. It is not a screenshot of a built APK; exact text and runtime values in the concept image are illustrative.
+- Keep native Android controls, system dialogs, permissions hand-offs, focus, touch feedback, and Back behavior.
+- Preserve system-bar and IME inset handling.
+- Keep interactive targets at least 48dp high and text in `sp`.
+- Do not add a UI framework dependency or migrate to Compose for visual consistency alone.
+- Automation remains disabled by default where existing configuration requires opt-in. No Experimental routes or features exist in the inspected implementation.

@@ -2,6 +2,8 @@
 
 Audit scope: source-level review of the native Android Views implementation and the edited Home, Sources, Studio, Library and Settings paths. This is not a device screenshot audit; Android SDK/emulator tooling was unavailable in the editing environment.
 
+> Historical note: findings below describe the November 2026 interface. They are not visual QA for the December redesign; the current visual system is `../DESIGN.md`.
+
 ## Issues addressed
 
 | Previous issue | Change |

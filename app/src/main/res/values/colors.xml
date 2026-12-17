@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="screen_bg">#060A13</color>
-    <color name="panel_bg">#101725</color>
-    <color name="panel_glass_top">#1A263B</color>
-    <color name="signal_yellow">#C8FF24</color>
-    <color name="signal_cyan">#00D8F5</color>
-    <color name="signal_magenta">#FF3D9A</color>
-    <color name="signal_green">#58F7A7</color>
-    <color name="text_primary">#F4F7FC</color>
-    <color name="text_secondary">#CBD5E1</color>
-    <color name="text_muted">#95A9BE</color>
-    <color name="line">#426B86</color>
-    <color name="discord_card_bg">#131B29</color>
+    <color name="app_background">#0B0D12</color>
+    <color name="app_icon_background">#151922</color>
+    <color name="app_surface">#151922</color>
+    <color name="app_surface_raised">#1B2029</color>
+    <color name="app_surface_deep">#20242D</color>
+    <color name="app_accent">#D5F270</color>
+    <color name="app_info">#7EDDE8</color>
+    <color name="app_danger">#F27A96</color>
+    <color name="app_success">#87D6AB</color>
+    <color name="app_text">#F4F4EF</color>
+    <color name="app_text_secondary">#C7CBD3</color>
+    <color name="app_text_muted">#9AA2AF</color>
+    <color name="app_outline">#626D7C</color>
+    <color name="app_divider">#303743</color>
 </resources>

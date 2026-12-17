@@ -11,6 +11,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.IntentFilter
 import android.net.Uri
 import android.content.pm.PackageManager
@@ -18,6 +19,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -57,25 +61,28 @@ import app.geckopresence.host.core.RuntimeTogglePolicy
 import app.geckopresence.host.core.PresenceTimestampPolicy
 
 class MainActivity : Activity() {
-    private val COLOR_BACKGROUND: Int get() = getColor(R.color.screen_bg)
-    private val COLOR_PANEL: Int get() = getColor(R.color.panel_bg)
-    private val COLOR_ACCENT: Int get() = getColor(R.color.signal_yellow)
-    private val COLOR_TEXT: Int get() = getColor(R.color.text_primary)
-    private val COLOR_TEXT_SECONDARY: Int get() = getColor(R.color.text_secondary)
-    private val COLOR_MUTED: Int get() = getColor(R.color.text_muted)
-    private val COLOR_LINE: Int get() = getColor(R.color.line)
-    private val COLOR_DISCORD_CARD: Int get() = getColor(R.color.discord_card_bg)
-    private val COLOR_CYAN: Int get() = getColor(R.color.signal_cyan)
-    private val COLOR_MAGENTA: Int get() = getColor(R.color.signal_magenta)
-    private val COLOR_GREEN: Int get() = getColor(R.color.signal_green)
-    private val COLOR_GLASS_TOP: Int get() = getColor(R.color.panel_glass_top)
+    private val COLOR_BACKGROUND: Int get() = getColor(R.color.app_background)
+    private val COLOR_PANEL: Int get() = getColor(R.color.app_surface)
+    private val COLOR_ACCENT: Int get() = getColor(R.color.app_accent)
+    private val COLOR_TEXT: Int get() = getColor(R.color.app_text)
+    private val COLOR_TEXT_SECONDARY: Int get() = getColor(R.color.app_text_secondary)
+    private val COLOR_MUTED: Int get() = getColor(R.color.app_text_muted)
+    private val COLOR_LINE: Int get() = getColor(R.color.app_outline)
+    private val COLOR_DIVIDER: Int get() = getColor(R.color.app_divider)
+    private val COLOR_DISCORD_CARD: Int get() = getColor(R.color.app_surface_deep)
+    private val COLOR_CYAN: Int get() = getColor(R.color.app_info)
+    private val COLOR_MAGENTA: Int get() = getColor(R.color.app_danger)
+    private val COLOR_GREEN: Int get() = getColor(R.color.app_success)
+    private val COLOR_PANEL_RAISED: Int get() = getColor(R.color.app_surface_raised)
 
     private val settings by lazy { getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE) }
     private val runtime by lazy { getSharedPreferences(PREFS_RUNTIME, MODE_PRIVATE) }
     private lateinit var pageContent: LinearLayout
+    private lateinit var bodyScroll: ScrollView
     private lateinit var navContainer: LinearLayout
     private lateinit var engineStatus: TextView
     private lateinit var discordStatus: TextView
+    private lateinit var activitySignalStatus: TextView
     private lateinit var currentActivity: TextView
     private lateinit var statusMessage: TextView
     private lateinit var appSourceStatus: TextView
@@ -105,12 +112,15 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = COLOR_BACKGROUND
-        window.navigationBarColor = COLOR_BACKGROUND
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = 0
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         buildShell()
         showPage(activePage)
     }
@@ -196,8 +206,11 @@ class MainActivity : Activity() {
     }
 
     private fun buildShell() {
+        val wideLayout = resources.configuration.screenWidthDp >= 600 && resources.configuration.screenHeightDp >= 600
+        val expandedLayout = resources.configuration.screenWidthDp >= 840 && resources.configuration.screenHeightDp >= 600
+        val compactNavHeight = maxOf(80, (24 + resources.configuration.fontScale.coerceAtMost(2f) * 56).toInt())
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = if (wideLayout) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setBackgroundColor(COLOR_BACKGROUND)
             setOnApplyWindowInsetsListener { view, insets ->
                 val systemInsets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -225,93 +238,133 @@ class MainActivity : Activity() {
             }
         }
 
+        navContainer = LinearLayout(this).apply {
+            orientation = if (wideLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(COLOR_PANEL)
+            setPadding(if (wideLayout) dp(8) else dp(4), dp(8), if (wideLayout) dp(8) else dp(4), dp(8))
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(COLOR_BACKGROUND)
+        }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(13), dp(18), dp(13))
+            setPadding(dp(20), dp(12), dp(20), dp(12))
         }
+        val mark = ImageView(this).apply {
+            setImageResource(R.drawable.ic_gecko_mark)
+            contentDescription = null
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        header.addView(mark, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(12) })
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(text("GECKO / PRESENCE", 10, COLOR_ACCENT, true, mono = true))
-        brand.addView(text("SIGNAL DECK", 19, COLOR_TEXT, true).apply {
-            letterSpacing = -0.035f
-            setPadding(0, dp(2), 0, 0)
-        })
+        brand.addView(text("GECKO", 19, COLOR_TEXT, true).apply { letterSpacing = 0.04f })
+        brand.addView(text("PRESENCE / LOCAL", 11, COLOR_MUTED, true, mono = true), marginTop(2))
         header.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val version = text("ANDROID\n0.6.6", 10, COLOR_MUTED, true, mono = true).apply {
+        header.addView(text("ANDROID · 0.6.6", 11, COLOR_MUTED, mono = true).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        }
-        header.addView(version)
-        root.addView(header)
-        root.addView(divider())
+        })
+        content.addView(header)
+        content.addView(divider())
 
-        val bodyScroll = ScrollView(this).apply {
+        val bodyFrame = FrameLayout(this)
+        bodyScroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         pageContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(28))
+            val inset = if (wideLayout) 28 else 20
+            setPadding(dp(inset), dp(if (wideLayout) 24 else 20), dp(inset), dp(32))
         }
         bodyScroll.addView(pageContent)
-        root.addView(bodyScroll, LinearLayout.LayoutParams(
+        val railWidth = if (expandedLayout) 224 else 88
+        val availableContentWidth = (resources.configuration.screenWidthDp - railWidth - 32).coerceAtLeast(320)
+        val bodyWidth = if (wideLayout) dp(minOf(if (expandedLayout) 840 else 680, availableContentWidth))
+        else ViewGroup.LayoutParams.MATCH_PARENT
+        bodyFrame.addView(bodyScroll, FrameLayout.LayoutParams(
+            bodyWidth,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ))
+        content.addView(bodyFrame, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             0,
             1f,
         ))
 
-        navContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(COLOR_PANEL)
-            setPadding(dp(4), dp(5), dp(4), dp(5))
+        if (wideLayout) {
+            root.addView(navContainer, LinearLayout.LayoutParams(dp(if (expandedLayout) 224 else 88), ViewGroup.LayoutParams.MATCH_PARENT))
+            root.addView(content, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        } else {
+            root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            root.addView(divider())
+            root.addView(navContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(compactNavHeight)))
         }
-        root.addView(divider())
-        root.addView(navContainer, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(64),
-        ))
         setContentView(root)
         buildNavigation()
     }
 
     private fun buildNavigation() {
         navContainer.removeAllViews()
+        val wideLayout = resources.configuration.screenWidthDp >= 600 && resources.configuration.screenHeightDp >= 600
+        val expandedLayout = resources.configuration.screenWidthDp >= 840 && resources.configuration.screenHeightDp >= 600
         val destinations = listOf(
-            "HOME" to PAGE_DASHBOARD,
-            "SOURCES" to PAGE_SOURCES,
-            "STUDIO" to PAGE_STUDIO,
-            "LIBRARY" to PAGE_LIBRARY,
-            "SETTINGS" to PAGE_SETTINGS,
+            Triple("Home", PAGE_DASHBOARD, R.drawable.ic_gecko_nav_home),
+            Triple("Sources", PAGE_SOURCES, R.drawable.ic_gecko_nav_sources),
+            Triple("Studio", PAGE_STUDIO, R.drawable.ic_gecko_nav_studio),
+            Triple("Library", PAGE_LIBRARY, R.drawable.ic_gecko_nav_library),
+            Triple("Settings", PAGE_SETTINGS, R.drawable.ic_gecko_nav_settings),
         )
         val selectedDestination = when (activePage) {
             PAGE_AUTOMATION, PAGE_DEVELOPER -> PAGE_SETTINGS
             else -> activePage
         }
-        destinations.forEach { (label, destination) ->
+        destinations.forEach { (label, destination, icon) ->
             val selected = selectedDestination == destination
+            val horizontalItem = wideLayout && expandedLayout
             val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
+                orientation = if (horizontalItem) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                gravity = if (horizontalItem) Gravity.CENTER_VERTICAL else Gravity.CENTER
                 isClickable = true
                 isFocusable = true
                 isSelected = selected
-                setPadding(dp(3), dp(3), dp(3), dp(3))
-                setBackgroundColor(if (selected) COLOR_BACKGROUND else Color.TRANSPARENT)
+                minimumHeight = dp(if (wideLayout) if (horizontalItem) 56 else 72 else 60)
+                setPadding(dp(if (horizontalItem) 16 else 4), dp(6), dp(if (horizontalItem) 16 else 4), dp(6))
+                background = interactiveBackground(
+                    if (selected) COLOR_PANEL_RAISED else Color.TRANSPARENT,
+                    if (selected) COLOR_ACCENT else COLOR_TEXT_SECONDARY,
+                )
                 contentDescription = if (selected) "Open $label, selected" else "Open $label"
                 setOnClickListener { showPage(destination) }
             }
-            item.addView(View(this).apply {
-                setBackgroundColor(if (selected) COLOR_ACCENT else Color.TRANSPARENT)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
-            item.addView(text(label, 10, if (selected) COLOR_ACCENT else COLOR_MUTED, true, mono = true).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(8), 0, dp(3))
+            val iconView = ImageView(this).apply {
+                setImageResource(icon)
+                setColorFilter(if (selected) COLOR_ACCENT else COLOR_MUTED)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            item.addView(iconView, LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                if (horizontalItem) marginEnd = dp(12)
+                else bottomMargin = dp(4)
             })
-            navContainer.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
+            item.addView(text(label, if (wideLayout) 11 else 10, if (selected) COLOR_ACCENT else COLOR_MUTED, true).apply {
+                gravity = if (horizontalItem) Gravity.CENTER_VERTICAL else Gravity.CENTER
             })
+            val params = if (wideLayout) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(4)
+                    bottomMargin = dp(4)
+                }
+            } else {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                }
+            }
+            navContainer.addView(item, params)
         }
     }
 
@@ -325,6 +378,16 @@ class MainActivity : Activity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         buildNavigation()
         pageContent.removeAllViews()
+        bodyScroll.scrollTo(0, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pageContent.accessibilityPaneTitle = when (page) {
+                PAGE_DASHBOARD -> "Home"
+                PAGE_AUTOMATION -> "Automation"
+                PAGE_DEVELOPER -> "Diagnostics"
+                PAGE_LIBRARY -> "Library"
+                else -> page
+            }
+        }
         when (page) {
             PAGE_DASHBOARD -> buildDashboard()
             PAGE_SOURCES -> buildSources()
@@ -337,75 +400,86 @@ class MainActivity : Activity() {
     }
 
     private fun buildDashboard() {
-        pageContent.addView(sectionTitle("LIVE SIGNAL", "Current publisher state and active source"))
+        pageContent.addView(sectionTitle("Home", "Your presence, from local signal to Discord"))
         val statusCard = card()
-        engineStatus = text("ENGINE / ${runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED")}", 12, COLOR_ACCENT, true, mono = true).apply {
+        val engineState = runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED").orEmpty()
+        val gatewayState = runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED").orEmpty()
+        val activityPreview = runtime.getString(PresenceEngineService.KEY_PRESENCE_PREVIEW, "No active source").orEmpty()
+        engineStatus = text(engineState.lowercase().replaceFirstChar { it.uppercase() }, 13, COLOR_TEXT, true)
+            .apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        activitySignalStatus = text(activitySignalLabel(activityPreview), 13, COLOR_TEXT, true)
+            .apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        discordStatus = text(gatewaySignalLabel(gatewayState), 13, COLOR_CYAN, true)
+            .apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        statusMessage = text(runtime.getString(PresenceEngineService.KEY_STATUS_MESSAGE, "Turn on Gecko to start detection and connect Discord.").orEmpty(), 14, COLOR_TEXT_SECONDARY).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        discordStatus = text("GATEWAY / ${runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED")}", 12, COLOR_TEXT, true, mono = true).apply {
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val signalPath = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        statusMessage = text(runtime.getString(PresenceEngineService.KEY_STATUS_MESSAGE, "Turn on to start local detection and connect Discord.").orEmpty(), 12, COLOR_MUTED).apply {
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        statusCard.addView(engineStatus)
-        statusCard.addView(discordStatus, marginTop(8))
+        addSignalNode(signalPath, "ENGINE", engineStatus)
+        signalPath.addView(View(this).apply { setBackgroundColor(COLOR_DIVIDER) }, LinearLayout.LayoutParams(dp(12), dp(1)))
+        addSignalNode(signalPath, "PRESENCE", activitySignalStatus)
+        signalPath.addView(View(this).apply { setBackgroundColor(COLOR_DIVIDER) }, LinearLayout.LayoutParams(dp(12), dp(1)))
+        addSignalNode(signalPath, "GATEWAY", discordStatus)
+        statusCard.addView(text("LIVE SIGNAL", 11, COLOR_MUTED, true, mono = true))
+        statusCard.addView(signalPath, marginTop(12))
         statusCard.addView(statusMessage, marginTop(12))
-        runtimeToggleButton = actionButton(runtimeToggleLabel(), true) {
-            toggleRuntime()
-        }.apply {
-            minHeight = dp(58)
+        runtimeToggleButton = actionButton(runtimeToggleLabel(), true) { toggleRuntime() }.apply {
+            minHeight = dp(56)
             textSize = 15f
-            letterSpacing = 0.08f
         }
         statusCard.addView(runtimeToggleButton, marginTop(16))
-        statusCard.addView(actionButton("OPEN DEVELOPER CONSOLE", false) {
-            showPage(PAGE_DEVELOPER)
-        }, marginTop(8))
         pageContent.addView(statusCard)
 
-        pageContent.addView(sectionTitle("CURRENT ACTIVITY", "A local preview of the winning source"), marginTop(22))
+        pageContent.addView(sectionTitle("Current activity", "Local winner · Discord delivery shown separately"), marginTop(24))
         val previewCard = card()
-        currentActivity = text(runtime.getString(PresenceEngineService.KEY_PRESENCE_PREVIEW, "No active source").orEmpty(), 14, COLOR_TEXT, true)
-        previewCard.addView(text("DISCORD ACTIVITY PREVIEW", 10, COLOR_ACCENT, true, mono = true))
-        previewCard.addView(currentActivity, marginTop(12))
-        previewCard.addView(text("The card reflects the current winning source. Discord delivery status is shown separately above.", 11, COLOR_MUTED), marginTop(12))
+        previewCard.addView(text("ACTIVITY PREVIEW", 11, COLOR_CYAN, true, mono = true))
+        currentActivity = text(runtime.getString(PresenceEngineService.KEY_PRESENCE_PREVIEW, "No active source").orEmpty(), 18, COLOR_TEXT, true)
+        previewCard.addView(currentActivity, marginTop(10))
+        previewCard.addView(text("This is the current local winner. A preview does not confirm Discord delivery.", 13, COLOR_MUTED), marginTop(8))
         pageContent.addView(previewCard)
 
-        pageContent.addView(sectionTitle("SOURCE HEALTH", "Permission and detector status"), marginTop(22))
+        pageContent.addView(sectionTitle("Detection", "Signals Gecko can currently observe"), marginTop(24))
         val sourceCard = card()
-        appSourceStatus = text(runtime.getString(PresenceEngineService.KEY_APP_TRACKER_STATUS, "App detector not started").orEmpty(), 12, COLOR_TEXT)
-        mediaSourceStatus = text(runtime.getString(PresenceEngineService.KEY_MEDIA_TRACKER_STATUS, "Media detector not started").orEmpty(), 12, COLOR_TEXT)
-        sourceCard.addView(text("ANDROID APP DETECTOR", 10, COLOR_ACCENT, true, mono = true))
+        appSourceStatus = text(runtime.getString(PresenceEngineService.KEY_APP_TRACKER_STATUS, "App detector not started").orEmpty(), 14, COLOR_TEXT_SECONDARY)
+        mediaSourceStatus = text(runtime.getString(PresenceEngineService.KEY_MEDIA_TRACKER_STATUS, "Media detector not started").orEmpty(), 14, COLOR_TEXT_SECONDARY)
+        sourceCard.addView(text("ANDROID APPS", 11, COLOR_CYAN, true))
         sourceCard.addView(appSourceStatus, marginTop(6))
-        sourceCard.addView(text("MEDIA SESSION DETECTOR", 10, COLOR_ACCENT, true, mono = true), marginTop(14))
+        sourceCard.addView(divider(), marginTop(12))
+        sourceCard.addView(text("MEDIA SESSIONS", 11, COLOR_CYAN, true), marginTop(12))
         sourceCard.addView(mediaSourceStatus, marginTop(6))
+        sourceCard.addView(actionButton("MANAGE SOURCES", false) { showPage(PAGE_SOURCES) }, marginTop(16))
         pageContent.addView(sourceCard)
+
+        pageContent.addView(actionButton("OPEN DIAGNOSTICS", false) { showPage(PAGE_DEVELOPER) }, marginTop(16))
         renderDashboardStatus()
     }
 
     private fun buildSources() {
-        pageContent.addView(sectionTitle("SOURCE CATALOG", "Choose which native signals can publish activity"))
+        pageContent.addView(sectionTitle("Sources", "Choose the signals Gecko can publish"))
 
         if (!BuildConfig.AUTOMATION_SOURCES_ENABLED) {
             val secureCard = card()
-            secureCard.addView(text("MINIMAL-PERMISSION BUILD", 11, COLOR_ACCENT, true, mono = true))
-            secureCard.addView(text("Automatic app, media, and browser monitoring is excluded from this build. No Usage Access, Notification Listener, or Accessibility Service is declared. Use Presence Studio for manual activity profiles.", 12, COLOR_MUTED), marginTop(8))
+            secureCard.addView(text("This build keeps permissions minimal", 17, COLOR_TEXT, true))
+            secureCard.addView(text("Automatic app, media, and browser monitoring are not included. This variant does not declare Usage Access, Notification Listener, or Accessibility Service permissions.", 13, COLOR_TEXT_SECONDARY), marginTop(8))
             pageContent.addView(secureCard)
             val customOnly = card()
-            customOnly.addView(text("CUSTOM SOURCE", 11, COLOR_ACCENT, true, mono = true))
-            customOnly.addView(text("Create a user-authored activity in Presence Studio. It runs as a manual override until released.", 12, COLOR_MUTED), marginTop(8))
-            customOnly.addView(actionButton("OPEN PRESENCE STUDIO", false) { showPage(PAGE_STUDIO) }, marginTop(8))
+            customOnly.addView(text("Manual presence", 17, COLOR_TEXT, true))
+            customOnly.addView(text("Create a user-authored activity in Studio. It stays active until you release the override.", 13, COLOR_MUTED), marginTop(8))
+            customOnly.addView(actionButton("OPEN STUDIO", false) { showPage(PAGE_STUDIO) }, marginTop(12))
             pageContent.addView(customOnly, marginTop(12))
             return
         }
 
         val appCard = card()
-        appCard.addView(text("ANDROID APPLICATIONS", 11, COLOR_ACCENT, true, mono = true))
-        appCard.addView(text("Uses Usage Access to identify only apps you explicitly select. It does not read their screen contents or notifications.", 12, COLOR_MUTED), marginTop(8))
+        appCard.addView(text("Android apps", 17, COLOR_TEXT, true))
+        appCard.addView(text("Usage Access identifies only apps you select. Gecko does not read their screen contents or notifications.", 13, COLOR_TEXT_SECONDARY), marginTop(6))
         addSwitch(appCard, "Track selected Android apps", AppPresencePolicy.KEY_TRACK_APPS, false) {
             updateSources(PresenceEngineService.ACTION_UPDATE_APP_TRACKING)
         }
+        appCard.addView(text("Usage Access · ${if (UsageAppTracker.hasUsageAccess(this)) "Granted" else "Not granted"}", 13, COLOR_MUTED), marginTop(8))
         appCard.addView(actionButton("SELECT APPLICATIONS", false) { showAppPicker() }, marginTop(8))
         appCard.addView(actionButton("OPEN USAGE ACCESS SETTINGS", false) {
             openSystemSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS)
@@ -413,22 +487,23 @@ class MainActivity : Activity() {
         pageContent.addView(appCard)
 
         val mediaCard = card()
-        mediaCard.addView(text("MEDIA SESSIONS", 11, COLOR_ACCENT, true, mono = true))
-        mediaCard.addView(text("Reads the active playback session from supported media apps. Notification text is never read or stored.", 12, COLOR_MUTED), marginTop(8))
+        mediaCard.addView(text("Media sessions", 17, COLOR_TEXT, true))
+        mediaCard.addView(text("Reads active playback metadata from supported media apps. Notification contents are not read or stored.", 13, COLOR_TEXT_SECONDARY), marginTop(6))
         addSwitch(mediaCard, "Track active media sessions", PresenceEngineService.KEY_TRACK_MEDIA_SESSIONS, false) {
             updateSources(PresenceEngineService.ACTION_UPDATE_MEDIA_TRACKING)
         }
         addSwitch(mediaCard, "Share track / video titles", MediaSessionPresenceTracker.KEY_SHARE_MEDIA_TITLES, false) {
             updateSources(PresenceEngineService.ACTION_UPDATE_MEDIA_TRACKING)
         }
+        mediaCard.addView(text("Notification Listener · ${if (MediaSessionPresenceTracker.hasNotificationAccess(this)) "Granted" else "Not granted"}", 13, COLOR_MUTED), marginTop(8))
         mediaCard.addView(actionButton("OPEN NOTIFICATION ACCESS SETTINGS", false) {
             openSystemSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         }, marginTop(8))
         pageContent.addView(mediaCard, marginTop(12))
 
         val browserCard = card()
-        browserCard.addView(text("BROWSER / WEBSITE", 11, COLOR_ACCENT, true, mono = true))
-        browserCard.addView(text("Optional Accessibility Service. It reads only the visible address field from browsers you select, then keeps the hostname. It has no DOM access and does not collect paths, queries, page titles, or history.", 12, COLOR_MUTED), marginTop(8))
+        browserCard.addView(text("Browser hosts", 17, COLOR_TEXT, true))
+        browserCard.addView(text("The optional Accessibility Service reads only the visible address field in browsers you select, then keeps the hostname. It does not read page content, paths, queries, titles, or history.", 13, COLOR_TEXT_SECONDARY), marginTop(6))
         addSwitch(browserCard, "Detect browser website host", BrowserAccessibilityService.KEY_TRACK_BROWSER, false) { enabled ->
             if (enabled) {
                 if (settings.getStringSet(BrowserAccessibilityService.KEY_BROWSER_PACKAGES, emptySet()).orEmpty().isEmpty()) {
@@ -443,34 +518,35 @@ class MainActivity : Activity() {
             }
             sendBroadcast(Intent(BrowserAccessibilityService.ACTION_RECONFIGURE).setPackage(packageName), PresenceEngineService.INTERNAL_BROADCAST_PERMISSION)
         }
+        browserCard.addView(text("Accessibility Service · ${accessibilityServiceStatus()}", 13, COLOR_MUTED), marginTop(8))
+        browserCard.addView(text("Selected browsers · ${settings.getStringSet(BrowserAccessibilityService.KEY_BROWSER_PACKAGES, emptySet()).orEmpty().size}", 13, COLOR_MUTED), marginTop(4))
         browserCard.addView(actionButton("SELECT SUPPORTED BROWSERS", false) { showBrowserPicker() }, marginTop(8))
         browserCard.addView(actionButton("OPEN ACCESSIBILITY SETTINGS", false) {
             openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         }, marginTop(8))
-        browserCard.addView(text("Service: ${accessibilityServiceStatus()}", 11, COLOR_TEXT), marginTop(10))
         pageContent.addView(browserCard, marginTop(12))
 
         val policyCard = card()
-        policyCard.addView(text("SOURCE FILTERS", 11, COLOR_ACCENT, true, mono = true))
+        policyCard.addView(text("Protected sources", 16, COLOR_TEXT, true))
         policyCard.addView(text("Banking, finance, identity, health, messaging, email, system and password-manager apps are excluded from app tracking. Sensitive website hosts are excluded by the domain filter.", 12, COLOR_MUTED))
         pageContent.addView(policyCard, marginTop(12))
 
         val custom = card()
-        custom.addView(text("CUSTOM SOURCE", 11, COLOR_ACCENT, true, mono = true))
+        custom.addView(text("Manual presence", 17, COLOR_TEXT, true))
         custom.addView(text("Create a user-authored activity in Presence Studio. It runs as a manual override until released.", 12, COLOR_MUTED), marginTop(8))
         custom.addView(actionButton("OPEN PRESENCE STUDIO", false) { showPage(PAGE_STUDIO) }, marginTop(8))
         pageContent.addView(custom, marginTop(12))
     }
 
     private fun buildStudio() {
-        pageContent.addView(sectionTitle("PRESENCE STUDIO", "Create a manual Rich Presence override"))
-        val editor = card()
-        editor.addView(text("LOCAL DISCORD PREVIEW", 10, COLOR_ACCENT, true, mono = true))
+        pageContent.addView(sectionTitle("Studio", "Shape the activity Discord will receive"))
+        val editor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val previewCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            background = outline(COLOR_LINE, COLOR_DISCORD_CARD)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = surfaceBackground(COLOR_DISCORD_CARD, 18f)
         }
+        previewCard.addView(text("LOCAL DISCORD PREVIEW", 11, COLOR_CYAN, true, mono = true))
         val previewType = text("PLAYING", 10, COLOR_CYAN, true, mono = true)
         val previewActivityRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -529,13 +605,15 @@ class MainActivity : Activity() {
         }
         val previewButtonOne = text("", 10, COLOR_TEXT, true).apply {
             gravity = Gravity.CENTER
-            minHeight = dp(38)
+            minHeight = dp(48)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             background = outline(COLOR_CYAN, COLOR_DISCORD_CARD)
             visibility = View.GONE
         }
         val previewButtonTwo = text("", 10, COLOR_TEXT, true).apply {
             gravity = Gravity.CENTER
-            minHeight = dp(38)
+            minHeight = dp(48)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             background = outline(COLOR_CYAN, COLOR_DISCORD_CARD)
             visibility = View.GONE
         }
@@ -604,22 +682,26 @@ class MainActivity : Activity() {
         }
         startsAt.visibility = View.GONE
         endsAt.visibility = View.GONE
-        val timestampsSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val timestampsSection = card()
         val startTimestampValue = text("START · Not set (defaults to now)", 12, COLOR_TEXT)
         val endTimestampValue = text("END · Not set", 12, COLOR_TEXT)
-        timestampsSection.addView(text("ACTIVITY TIMESTAMPS", 10, COLOR_MUTED, true, mono = true))
+        timestampsSection.addView(text("Timing", 16, COLOR_TEXT, true))
+        timestampsSection.addView(text("Optional start and end times", 13, COLOR_MUTED), marginTop(4))
         timestampsSection.addView(startTimestampValue, marginTop(7))
-        val startActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        startActions.addView(actionButton("PICK START", false) {
+        val startActions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val startPrimaryActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        startPrimaryActions.addView(actionButton("PICK START", false) {
             showPresenceTimestampPicker("Choose start date and time", startsAt.text.toString().toLongOrNull()) {
                 startsAt.setText(it.toString())
             }
-        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
-        startActions.addView(actionButton("SET NOW", false) {
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        startPrimaryActions.addView(actionButton("SET NOW", false) {
             startsAt.setText((System.currentTimeMillis() / 1_000L).toString())
-        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
-        startActions.addView(actionButton("CLEAR", false) { startsAt.setText("") },
-            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        startActions.addView(startPrimaryActions)
+        startActions.addView(actionButton("CLEAR", false) { startsAt.setText("") }, marginTop(4))
         timestampsSection.addView(startActions, marginTop(6))
         timestampsSection.addView(endTimestampValue, marginTop(12))
         val endActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -631,8 +713,8 @@ class MainActivity : Activity() {
         endActions.addView(actionButton("CLEAR END", false) { endsAt.setText("") },
             LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
         timestampsSection.addView(endActions, marginTop(6))
-        val artworkSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val buttonsSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val artworkSection = card()
+        val buttonsSection = card()
         updatePreview = {
             val activityLabel = name.text.toString().trim()
             val activityDetails = details.text.toString().trim()
@@ -722,44 +804,56 @@ class MainActivity : Activity() {
                 override fun afterTextChanged(s: Editable?) = Unit
             })
         }
-        editor.addView(nameLabel, marginTop(16))
-        editor.addView(name, marginTop(6))
-        editor.addView(detailsLabel, marginTop(12))
-        editor.addView(details, marginTop(6))
-        editor.addView(stateLabel, marginTop(12))
-        editor.addView(state, marginTop(6))
-        editor.addView(text("ACTIVITY TYPE", 10, COLOR_MUTED, true, mono = true), marginTop(12))
-        editor.addView(activityType, marginTop(6))
-        editor.addView(text("ACCOUNT STATUS", 10, COLOR_MUTED, true, mono = true), marginTop(12))
-        editor.addView(accountStatus, marginTop(6))
-        editor.addView(text("TIMER DISPLAY MODE", 10, COLOR_MUTED, true, mono = true), marginTop(12))
-        editor.addView(timestampDisplayMode, marginTop(6))
-        editor.addView(text("NATIVE PLATFORM", 10, COLOR_MUTED, true, mono = true), marginTop(12))
-        editor.addView(platform, marginTop(6))
-        editor.addView(streamUrlLabel, marginTop(12))
-        editor.addView(streamUrl, marginTop(6))
-        artworkSection.addView(text("ARTWORK · LARGE IMAGE", 10, COLOR_ACCENT, true, mono = true), marginTop(16))
+        val activityFields = card()
+        activityFields.addView(text("Activity", 17, COLOR_TEXT, true))
+        activityFields.addView(nameLabel, marginTop(12))
+        activityFields.addView(name, marginTop(6))
+        activityFields.addView(detailsLabel, marginTop(12))
+        activityFields.addView(details, marginTop(6))
+        activityFields.addView(stateLabel, marginTop(12))
+        activityFields.addView(state, marginTop(6))
+        activityFields.addView(text("ACTIVITY TYPE", 11, COLOR_MUTED, true), marginTop(16))
+        activityFields.addView(activityType, marginTop(6))
+        editor.addView(activityFields, marginTop(12))
+
+        val optionsFields = card()
+        optionsFields.addView(text("Presence details", 17, COLOR_TEXT, true))
+        optionsFields.addView(text("Account status, timer, platform, and stream link", 13, COLOR_MUTED), marginTop(4))
+        optionsFields.addView(text("ACCOUNT STATUS", 11, COLOR_MUTED, true), marginTop(16))
+        optionsFields.addView(accountStatus, marginTop(6))
+        optionsFields.addView(text("TIMER DISPLAY MODE", 11, COLOR_MUTED, true), marginTop(12))
+        optionsFields.addView(timestampDisplayMode, marginTop(6))
+        optionsFields.addView(text("NATIVE PLATFORM", 11, COLOR_MUTED, true), marginTop(12))
+        optionsFields.addView(platform, marginTop(6))
+        optionsFields.addView(streamUrlLabel, marginTop(12))
+        optionsFields.addView(streamUrl, marginTop(6))
+        editor.addView(optionsFields, marginTop(12))
+        artworkSection.addView(text("Artwork", 17, COLOR_TEXT, true))
+        artworkSection.addView(text("Choose images from your private Gallery", 13, COLOR_MUTED), marginTop(4))
+        artworkSection.addView(text("LARGE IMAGE", 11, COLOR_MUTED, true), marginTop(16))
         artworkSection.addView(largeImage, marginTop(6))
-        artworkSection.addView(actionButton("PICK LARGE ARTWORK FROM GALLERY", false) { launchArtworkPicker(KEY_STUDIO_DRAFT_LARGE_IMAGE) }, marginTop(5))
-        artworkSection.addView(largeTooltip, marginTop(6))
-        artworkSection.addView(text("This is the text Discord shows when someone hovers over the large artwork. It is not a help tooltip for this editor.", 10, COLOR_MUTED), marginTop(4))
-        artworkSection.addView(text("ARTWORK · SMALL IMAGE", 10, COLOR_ACCENT, true, mono = true), marginTop(12))
+        artworkSection.addView(actionButton("PICK FROM GALLERY", false) { launchArtworkPicker(KEY_STUDIO_DRAFT_LARGE_IMAGE) }, marginTop(8))
+        artworkSection.addView(largeTooltip, marginTop(8))
+        artworkSection.addView(text("Discord shows this text when someone hovers over the large artwork.", 12, COLOR_MUTED), marginTop(4))
+        artworkSection.addView(text("SMALL IMAGE", 11, COLOR_MUTED, true), marginTop(16))
         artworkSection.addView(smallImage, marginTop(6))
-        artworkSection.addView(actionButton("PICK SMALL ARTWORK FROM GALLERY", false) { launchArtworkPicker(KEY_STUDIO_DRAFT_SMALL_IMAGE) }, marginTop(5))
-        artworkSection.addView(smallTooltip, marginTop(6))
-        artworkSection.addView(text("This text is displayed by Discord when someone hovers over the small artwork.", 10, COLOR_MUTED), marginTop(4))
-        editor.addView(artworkSection)
-        buttonsSection.addView(text("RICH PRESENCE BUTTONS · MAX 2", 10, COLOR_ACCENT, true, mono = true), marginTop(16))
-        buttonsSection.addView(button1Label, marginTop(6))
-        buttonsSection.addView(button1Url, marginTop(6))
-        buttonsSection.addView(button2Label, marginTop(6))
-        buttonsSection.addView(button2Url, marginTop(6))
-        editor.addView(buttonsSection)
-        editor.addView(timestampsSection, marginTop(16))
-        editor.addView(text("DISCORD ACTIVITY DISPLAY", 10, COLOR_ACCENT, true, mono = true), marginTop(16))
-        editor.addView(text("Discord formats the headline by activity type: Playing/Listening/Watching/Competing use Activity name; Streaming uses Details; Custom Status uses State. The other fields remain separate activity metadata. The Application ID associates this activity with your registered Discord application and its assets.", 11, COLOR_MUTED), marginTop(5))
-        editor.addView(text("TRANSPORT", 10, COLOR_ACCENT, true, mono = true), marginTop(12))
-        editor.addView(text("Once the manual override is active, field changes are validated and sent automatically after a short pause. Picked Gallery artwork is hosted automatically; external URLs must be publicly reachable by Discord.", 11, COLOR_MUTED), marginTop(5))
+        artworkSection.addView(actionButton("PICK FROM GALLERY", false) { launchArtworkPicker(KEY_STUDIO_DRAFT_SMALL_IMAGE) }, marginTop(8))
+        artworkSection.addView(smallTooltip, marginTop(8))
+        artworkSection.addView(text("Discord shows this text when someone hovers over the small artwork.", 12, COLOR_MUTED), marginTop(4))
+        editor.addView(artworkSection, marginTop(12))
+        buttonsSection.addView(text("Buttons", 17, COLOR_TEXT, true))
+        buttonsSection.addView(text("Add up to two HTTPS links", 13, COLOR_MUTED), marginTop(4))
+        buttonsSection.addView(button1Label, marginTop(12))
+        buttonsSection.addView(button1Url, marginTop(8))
+        buttonsSection.addView(button2Label, marginTop(12))
+        buttonsSection.addView(button2Url, marginTop(8))
+        editor.addView(buttonsSection, marginTop(12))
+        editor.addView(timestampsSection, marginTop(12))
+        val deliveryInfo = card()
+        deliveryInfo.addView(text("What Discord displays", 16, COLOR_TEXT, true))
+        deliveryInfo.addView(text("The activity type controls the headline. Streaming uses Details; Custom Status uses State. Other fields remain separate metadata.", 13, COLOR_TEXT_SECONDARY), marginTop(8))
+        deliveryInfo.addView(text("When a manual override is active, edits validate and publish after a short pause. Gallery artwork is hosted automatically through your configured Discord webhook.", 13, COLOR_MUTED), marginTop(8))
+        editor.addView(deliveryInfo, marginTop(12))
         val applyStudio: (Boolean) -> Boolean = applyStudio@{ showConfirmation ->
             val selectedType = app.geckopresence.host.core.PresenceActivityType.entries
                 .getOrElse(activityType.selectedItemPosition) { app.geckopresence.host.core.PresenceActivityType.PLAYING }
@@ -897,8 +991,11 @@ class MainActivity : Activity() {
                 studioSyncHandler.postDelayed(studioSyncTask, STUDIO_SYNC_DEBOUNCE_MS)
             }
         }
-        editor.addView(actionButton("APPLY MANUAL OVERRIDE", true) { applyStudio(true) }, marginTop(16))
-        editor.addView(actionButton("RELEASE MANUAL OVERRIDE", false) {
+        val studioActions = card()
+        studioActions.addView(text("Apply this presence", 16, COLOR_TEXT, true))
+        studioActions.addView(text("Changes save locally. Active overrides publish automatically after a short pause.", 13, COLOR_MUTED), marginTop(4))
+        studioActions.addView(actionButton("APPLY MANUAL OVERRIDE", true) { applyStudio(true) }, marginTop(12))
+        studioActions.addView(actionButton("RELEASE MANUAL OVERRIDE", false) {
             studioSyncHandler.removeCallbacks(studioSyncTask)
             settings.edit().putBoolean(PresenceEngineService.KEY_MANUAL_ACTIVE, false).remove(PresenceEngineService.KEY_MANUAL_START).apply()
             if (runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, PresenceEngineService.STATE_STOPPED) == PresenceEngineService.STATE_RUNNING) {
@@ -906,7 +1003,8 @@ class MainActivity : Activity() {
             }
             Toast.makeText(this, "Manual override released", Toast.LENGTH_SHORT).show()
         }, marginTop(8))
-        editor.addView(actionButton("SAVE TO LIBRARY", false) { showSavePresetDialog(name.text.toString(), details.text.toString(), state.text.toString()) }, marginTop(8))
+        studioActions.addView(actionButton("SAVE TO LIBRARY", false) { showSavePresetDialog(name.text.toString(), details.text.toString(), state.text.toString()) }, marginTop(8))
+        editor.addView(studioActions, marginTop(12))
         pageContent.addView(editor)
         updatePreview()
         buildAppProfileEditor()
@@ -914,15 +1012,15 @@ class MainActivity : Activity() {
 
     private fun buildAppProfileEditor() {
         pageContent.addView(
-            sectionTitle("PER-APP PROFILES", "Give each selected Android app its own complete Rich Presence profile"),
+            sectionTitle("Profiles", "Give selected apps their own presence"),
             marginTop(22),
         )
         val profileCard = card()
-        profileCard.addView(text("AUTOMATIC APP PRESENCE", 10, COLOR_ACCENT, true, mono = true))
+        profileCard.addView(text("App profiles", 17, COLOR_TEXT, true))
         profileCard.addView(
             text(
-                "Profiles apply only when the matching package wins Android app detection. The package name stays local. Global manual override and other sources remain separate.",
-                11, COLOR_MUTED,
+                "A profile applies only when its selected app wins source arbitration. Package names stay local; manual presence remains separate.",
+                13, COLOR_TEXT_SECONDARY,
             ), marginTop(6),
         )
 
@@ -1218,7 +1316,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildAutomation() {
-        pageContent.addView(sectionTitle("AUTOMATION", "Source arbitration and global behavior"))
+        pageContent.addView(sectionTitle("Automation", "Choose which source wins when signals overlap"))
         val rules = card()
         rules.addView(text("AUTOMATIC SOURCE ENGINE", 11, COLOR_ACCENT, true, mono = true))
         addSwitch(rules, "Allow automatic source detection", PresenceEngineService.KEY_AUTO_SOURCES_ENABLED, true) { enabled ->
@@ -1269,14 +1367,19 @@ class MainActivity : Activity() {
     }
 
     private fun buildLibrary() {
-        pageContent.addView(sectionTitle("LIBRARY", "Saved activity presets and artwork"))
+        pageContent.addView(sectionTitle("Library", "Artwork and reusable presence presets"))
         buildArtworkGallerySection()
-        pageContent.addView(actionButton("SAVE CURRENT STUDIO DRAFT", true) {
+        pageContent.addView(text("Presets", 18, COLOR_TEXT, true), marginTop(24))
+        pageContent.addView(text("Keep reusable activity drafts on this device", 13, COLOR_MUTED), marginTop(4))
+        val savePreset = card()
+        savePreset.addView(text("Save the current Studio draft", 16, COLOR_TEXT, true))
+        savePreset.addView(actionButton("SAVE CURRENT DRAFT", true) {
             val name = settings.getString(KEY_STUDIO_DRAFT_NAME, "Gecko Presence").orEmpty()
             val details = settings.getString(KEY_STUDIO_DRAFT_DETAILS, "Custom activity").orEmpty()
             val state = settings.getString(KEY_STUDIO_DRAFT_STATE, "").orEmpty()
             showSavePresetDialog(name, details, state)
-        })
+        }, marginTop(12))
+        pageContent.addView(savePreset, marginTop(10))
         val presets = PresencePresetStore.list(this)
         if (presets.isEmpty()) {
             val empty = card()
@@ -1287,21 +1390,29 @@ class MainActivity : Activity() {
         }
         presets.forEach { preset ->
             val entry = card()
-            entry.addView(text(preset.label, 14, COLOR_TEXT, true))
-            entry.addView(text("PRESET ID · ${preset.id}", 10, COLOR_MUTED, mono = true), marginTop(5))
-            entry.addView(actionButton("COPY PRESET ID", false) { copyText(preset.id, "Preset ID copied") }, marginTop(4))
+            entry.addView(text(preset.label, 17, COLOR_TEXT, true))
             val presetArtworkRef = runCatching {
                 org.json.JSONObject(preset.advancedFieldsJson).optString(KEY_STUDIO_DRAFT_LARGE_IMAGE)
             }.getOrDefault("")
+            val previewRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
             val presetArtworkPreview = ImageView(this).apply {
                 contentDescription = "${preset.label} artwork preview"
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setBackground(outline(COLOR_LINE, COLOR_PANEL))
+                background = outline(COLOR_LINE, COLOR_PANEL_RAISED)
                 setImageResource(android.R.drawable.ic_menu_gallery)
             }
-            entry.addView(presetArtworkPreview, LinearLayout.LayoutParams(dp(112), dp(112)).apply { topMargin = dp(8) })
+            previewRow.addView(presetArtworkPreview, LinearLayout.LayoutParams(dp(80), dp(80)).apply { marginEnd = dp(12) })
             loadArtworkPreview(presetArtworkPreview, presetArtworkRef)
-            entry.addView(text("${preset.name}\n${preset.details}${preset.state?.let { "\n$it" }.orEmpty()}", 11, COLOR_MUTED), marginTop(6))
+            val presetDetails = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            presetDetails.addView(text(preset.name, 15, COLOR_TEXT, true))
+            presetDetails.addView(text("${preset.details}${preset.state?.let { "\n$it" }.orEmpty()}", 13, COLOR_MUTED), marginTop(4))
+            previewRow.addView(presetDetails, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            entry.addView(previewRow, marginTop(10))
+            entry.addView(text("PRESET ID · ${preset.id}", 11, COLOR_MUTED, mono = true), marginTop(12))
+            entry.addView(actionButton("COPY PRESET ID", false) { copyText(preset.id, "Preset ID copied") }, marginTop(4))
             entry.addView(actionButton("DUPLICATE PRESET", false) {
                 PresencePresetStore.duplicate(this, preset.id)
                 showPage(PAGE_LIBRARY)
@@ -1331,12 +1442,12 @@ class MainActivity : Activity() {
     }
 
     private fun buildDeveloper() {
-        pageContent.addView(sectionTitle("DEVELOPER CONSOLE", "Discord Gateway · source runtime · diagnostics"))
+        pageContent.addView(sectionTitle("Diagnostics", "Runtime, Gateway, and exportable reports"))
 
         val runtimeCard = card()
         runtimeCard.addView(text("RUNTIME STATE", 10, COLOR_ACCENT, true, mono = true))
-        developerEngineStatus = text("ENGINE / ${runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED").orEmpty()}", 12, COLOR_TEXT, true, mono = true)
-        developerRpcStatus = text("GATEWAY / ${runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED").orEmpty()}", 12, COLOR_TEXT, true, mono = true)
+        developerEngineStatus = text("ENGINE · ${runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED").orEmpty()}", 12, COLOR_TEXT, true, mono = true)
+        developerRpcStatus = text("GATEWAY · ${runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED").orEmpty()}", 12, COLOR_TEXT, true, mono = true)
         developerMessage = text(runtime.getString(PresenceEngineService.KEY_STATUS_MESSAGE, "Local engine has not been started.").orEmpty(), 11, COLOR_MUTED)
         runtimeCard.addView(developerEngineStatus, marginTop(8))
         runtimeCard.addView(developerRpcStatus, marginTop(5))
@@ -1412,7 +1523,7 @@ class MainActivity : Activity() {
 
     private fun buildArtworkUploadSettings() {
         val card = card()
-        card.addView(text("DISCORD ARTWORK · AUTOMATIC", 11, COLOR_ACCENT, true, mono = true))
+        card.addView(text("Automatic artwork delivery", 17, COLOR_TEXT, true))
         card.addView(
             text(
                 "Gecko hosts artwork through a private Discord webhook that you create once in a server you own: Server Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL. Covers, app icons and Studio images are then uploaded, registered with Discord and refreshed automatically. No third-party image host and no copy-pasting image IDs. Artwork is visible to anyone who obtains its Discord media link.",
@@ -1434,7 +1545,7 @@ class MainActivity : Activity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(256))
             setTextColor(COLOR_TEXT)
             setHintTextColor(COLOR_MUTED)
-            background = outline(COLOR_LINE)
+            background = inputBackground()
             setPadding(dp(12), dp(10), dp(12), dp(10))
             minHeight = dp(48)
         }
@@ -1535,45 +1646,67 @@ class MainActivity : Activity() {
     private fun buildArtworkGallerySection() {
         val items = ArtworkGalleryStore.list(this)
         val gallery = card()
-        gallery.addView(text("ARTWORK GALLERY · PRIVATE LOCAL FILES", 11, COLOR_ACCENT, true, mono = true))
-        gallery.addView(text("Pick an image from Studio. It is stored privately on this device and hosted through your Discord webhook automatically whenever presence needs it.", 11, COLOR_MUTED), marginTop(6))
-        gallery.addView(text("${items.size} / 40 images · 64 MiB storage limit", 10, COLOR_MUTED, mono = true), marginTop(8))
+        gallery.addView(text("Artwork", 17, COLOR_TEXT, true))
+        gallery.addView(text("Private files stay on this device. Gecko hosts selected artwork through your Discord webhook when presence needs it.", 13, COLOR_TEXT_SECONDARY), marginTop(6))
+        gallery.addView(text("${items.size} of 40 images · 64 MiB maximum", 11, COLOR_MUTED, true, mono = true), marginTop(10))
+        val autoArtworkEnabled = settings.getBoolean(ArtworkAutoPublisher.KEY_AUTO_ARTWORK, true)
+        val artworkWebhookSaved = ArtworkUploadCredentialVault.hasCredential(this)
+        val deliveryStatus = when {
+            !autoArtworkEnabled -> "Automatic delivery is off. Gallery files stay private on this device."
+            !artworkWebhookSaved -> "No artwork webhook saved. Configure one in Settings before automatic delivery."
+            else -> "Webhook saved. Gecko will use it for automatic artwork delivery when presence publishes."
+        }
+        gallery.addView(text(deliveryStatus, 13, COLOR_TEXT_SECONDARY), marginTop(8))
         if (items.isEmpty()) {
-            gallery.addView(text("No artwork stored yet.", 11, COLOR_MUTED), marginTop(8))
+            gallery.addView(text("Your Gallery is empty", 15, COLOR_TEXT, true), marginTop(16))
+            gallery.addView(text("Choose artwork from Studio to store a private copy here. Automatic delivery remains separate and uses your configured Discord webhook.", 13, COLOR_MUTED), marginTop(6))
+            gallery.addView(actionButton("OPEN STUDIO", false) { showPage(PAGE_STUDIO) }, marginTop(12))
         } else {
-            items.forEach { item ->
-                gallery.addView(divider(), marginTop(10))
-                gallery.addView(text(item.displayName, 13, COLOR_TEXT, true), marginTop(8))
+            items.forEachIndexed { index, item ->
+                if (index > 0) gallery.addView(divider(), marginTop(16))
+                val entry = LinearLayout(this).apply {
+                    val constrained = resources.configuration.screenWidthDp < 360
+                    orientation = if (constrained) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                    gravity = if (constrained) Gravity.START else Gravity.TOP
+                    setPadding(0, dp(16), 0, 0)
+                }
                 val thumbnail = ImageView(this).apply {
-                    contentDescription = "${item.displayName} artwork thumbnail"
+                    contentDescription = "${item.displayName} artwork"
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    setBackground(outline(COLOR_LINE, COLOR_PANEL))
+                    background = outline(COLOR_LINE, COLOR_PANEL_RAISED)
                     setImageResource(android.R.drawable.ic_menu_gallery)
                 }
-                gallery.addView(thumbnail, LinearLayout.LayoutParams(dp(112), dp(112)).apply { topMargin = dp(8) })
+                entry.addView(thumbnail, LinearLayout.LayoutParams(dp(88), dp(88)).apply {
+                    if (resources.configuration.screenWidthDp >= 360) marginEnd = dp(12)
+                    else bottomMargin = dp(12)
+                })
                 loadArtworkPreview(thumbnail, item.id)
-                gallery.addView(text("${item.mimeType} · ${item.byteCount / 1024} KiB", 10, COLOR_MUTED, mono = true), marginTop(4))
+                val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                details.addView(text(item.displayName, 15, COLOR_TEXT, true))
+                details.addView(text("${item.mimeType} · ${item.byteCount / 1024} KiB", 11, COLOR_MUTED, mono = true), marginTop(4))
                 val localRef = app.geckopresence.host.core.DiscordArtworkPolicy.localReference(item.id).orEmpty()
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 actions.addView(actionButton("USE LARGE", false) {
-                    settings.edit().putString("studio_draft_large_image", localRef).apply()
+                    settings.edit().putString(KEY_STUDIO_DRAFT_LARGE_IMAGE, localRef).apply()
                     showPage(PAGE_STUDIO)
-                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(5) })
+                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
                 actions.addView(actionButton("USE SMALL", false) {
-                    settings.edit().putString("studio_draft_small_image", localRef).apply()
+                    settings.edit().putString(KEY_STUDIO_DRAFT_SMALL_IMAGE, localRef).apply()
                     showPage(PAGE_STUDIO)
-                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(5) })
-                gallery.addView(actions, marginTop(6))
-                gallery.addView(actionButton("DELETE ARTWORK", false) {
+                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
+                details.addView(actions, marginTop(8))
+                details.addView(actionButton("DELETE ARTWORK", false) {
                     AlertDialog.Builder(this)
                         .setTitle("Delete artwork?")
-                        .setMessage("This removes the local copy and gallery entry. Messages already posted to your webhook channel are not deleted.")
+                        .setMessage("This removes the local copy and Gallery entry. Messages already posted to your webhook channel are not deleted.")
                         .setNegativeButton("CANCEL", null)
                         .setPositiveButton("DELETE") { _, _ ->
                             ArtworkGalleryStore.delete(this, item.id)
                             showPage(PAGE_LIBRARY)
                         }.show()
-                }, marginTop(6))
+                }, marginTop(4))
+                entry.addView(details, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                gallery.addView(entry)
             }
         }
         pageContent.addView(gallery, marginTop(12))
@@ -1872,12 +2005,16 @@ class MainActivity : Activity() {
     }
 
     private fun buildSettings() {
-        pageContent.addView(sectionTitle("SETTINGS & DIAGNOSTICS", "Privacy, permissions, and runtime information"))
+        pageContent.addView(sectionTitle("Settings", "Privacy, access, account, and app controls"))
+        pageContent.addView(text("Account & connection", 18, COLOR_TEXT, true), marginTop(12))
         buildDiscordCredentialSection()
+        pageContent.addView(text("Artwork delivery", 18, COLOR_TEXT, true), marginTop(24))
+        pageContent.addView(text("Optional hosting through your own Discord webhook", 13, COLOR_MUTED), marginTop(4))
         buildArtworkUploadSettings()
 
+        pageContent.addView(text("Privacy & permissions", 18, COLOR_TEXT, true), marginTop(24))
         val privacy = card()
-        privacy.addView(text("PRIVACY", 11, COLOR_ACCENT, true, mono = true))
+        privacy.addView(text("What Gecko shares", 16, COLOR_TEXT, true))
         if (BuildConfig.AUTOMATION_SOURCES_ENABLED) {
             addSwitch(privacy, "Share track / video titles", MediaSessionPresenceTracker.KEY_SHARE_MEDIA_TITLES, false) {
                 updateSources(PresenceEngineService.ACTION_UPDATE_MEDIA_TRACKING)
@@ -1887,19 +2024,23 @@ class MainActivity : Activity() {
         } else {
             privacy.addView(text("Automated app, media, and browser detection are not included in this secure build. No Usage Access, Notification Listener, or Accessibility source is registered here.", 11, COLOR_MUTED), marginTop(8))
         }
-        pageContent.addView(privacy)
+        pageContent.addView(privacy, marginTop(8))
 
         val permissions = card()
-        permissions.addView(text("ANDROID PERMISSIONS", 11, COLOR_ACCENT, true, mono = true))
+        permissions.addView(text("Android access", 16, COLOR_TEXT, true))
         if (BuildConfig.AUTOMATION_SOURCES_ENABLED) {
-            permissions.addView(actionButton("USAGE ACCESS", false) { openSystemSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS) }, marginTop(8))
-            permissions.addView(actionButton("NOTIFICATION ACCESS", false) { openSystemSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }, marginTop(8))
-            permissions.addView(actionButton("ACCESSIBILITY SERVICES", false) { openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }, marginTop(8))
+            permissions.addView(text("Usage Access · ${if (UsageAppTracker.hasUsageAccess(this)) "Granted" else "Not granted"}", 13, COLOR_TEXT_SECONDARY), marginTop(10))
+            permissions.addView(actionButton("USAGE ACCESS SETTINGS", false) { openSystemSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS) }, marginTop(6))
+            permissions.addView(text("Notification Listener · ${if (MediaSessionPresenceTracker.hasNotificationAccess(this)) "Granted" else "Not granted"}", 13, COLOR_TEXT_SECONDARY), marginTop(12))
+            permissions.addView(actionButton("NOTIFICATION ACCESS SETTINGS", false) { openSystemSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }, marginTop(6))
+            permissions.addView(text("Browser Accessibility · ${accessibilityServiceStatus()}", 13, COLOR_TEXT_SECONDARY), marginTop(12))
+            permissions.addView(actionButton("ACCESSIBILITY SETTINGS", false) { openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }, marginTop(6))
         } else {
-            permissions.addView(text("This variant does not request or expose the elevated permissions required by automation sources.", 11, COLOR_MUTED), marginTop(8))
+            permissions.addView(text("This secure build does not declare the elevated permissions required by automation sources.", 13, COLOR_MUTED), marginTop(8))
         }
         pageContent.addView(permissions, marginTop(12))
 
+        pageContent.addView(text("Diagnostics & tools", 18, COLOR_TEXT, true), marginTop(24))
         val diagnostics = card()
         diagnostics.addView(text("RUNTIME", 11, COLOR_ACCENT, true, mono = true))
         diagnostics.addView(text("Engine: ${runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED")}\nDiscord Gateway: ${runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED")}\nApp source: ${runtime.getString(PresenceEngineService.KEY_APP_TRACKER_STATUS, "unknown")}\nMedia source: ${runtime.getString(PresenceEngineService.KEY_MEDIA_TRACKER_STATUS, "unknown")}\nApplication ID: ${BuildConfig.DISCORD_APP_ID}", 11, COLOR_TEXT, mono = true), marginTop(8))
@@ -1919,12 +2060,12 @@ class MainActivity : Activity() {
 
     private fun buildDiscordCredentialSection() {
         val credentialCard = card()
-        credentialCard.addView(text("DISCORD GATEWAY CREDENTIAL VAULT", 11, COLOR_ACCENT, true, mono = true))
+        credentialCard.addView(text("Discord session", 17, COLOR_TEXT, true))
         val configured = runCatching { DiscordCredentialVault.hasCredential(this) }.getOrDefault(false)
         credentialCard.addView(
             text(
-                if (configured) "ENCRYPTED CREDENTIAL STORED LOCALLY" else "NO GATEWAY CREDENTIAL STORED",
-                13, COLOR_TEXT, true, mono = true,
+                if (configured) "Credential stored securely on this device" else "No Discord session stored",
+                14, if (configured) COLOR_GREEN else COLOR_TEXT_SECONDARY, true,
             ),
             marginTop(8),
         )
@@ -2055,7 +2196,7 @@ class MainActivity : Activity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(maxLength))
             minHeight = dp(48)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = outline(COLOR_LINE)
+            background = inputBackground()
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -2197,7 +2338,7 @@ class MainActivity : Activity() {
             setHintTextColor(COLOR_MUTED)
             minHeight = dp(48)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = outline(COLOR_LINE)
+            background = inputBackground()
         }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2243,14 +2384,18 @@ class MainActivity : Activity() {
 
     private fun renderRuntimeStatus(intent: Intent) {
         val engine = intent.getStringExtra(PresenceEngineService.EXTRA_ENGINE_STATE)
+            ?: runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, PresenceEngineService.STATE_STOPPED).orEmpty()
         val gateway = intent.getStringExtra(PresenceEngineService.EXTRA_GATEWAY_STATE)
+            ?: runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, DiscordGatewayPublisher.STATE_DISCONNECTED).orEmpty()
         val message = intent.getStringExtra(PresenceEngineService.EXTRA_STATUS_MESSAGE)
         val preview = intent.getStringExtra(PresenceEngineService.EXTRA_PRESENCE_PREVIEW)
+            ?: runtime.getString(PresenceEngineService.KEY_PRESENCE_PREVIEW, "No active source").orEmpty()
         if (activePage == PAGE_DASHBOARD) {
-            if (::engineStatus.isInitialized) engineStatus.text = "ENGINE / ${engine ?: "UNKNOWN"}"
-            if (::discordStatus.isInitialized) discordStatus.text = "GATEWAY / ${gateway ?: "UNKNOWN"}"
+            if (::engineStatus.isInitialized) engineStatus.text = engineSignalLabel(engine)
+            if (::discordStatus.isInitialized) discordStatus.text = gatewaySignalLabel(gateway)
+            if (::activitySignalStatus.isInitialized) activitySignalStatus.text = activitySignalLabel(preview)
             if (::statusMessage.isInitialized && !message.isNullOrBlank()) statusMessage.text = message
-            if (::currentActivity.isInitialized && !preview.isNullOrBlank()) currentActivity.text = preview
+            if (::currentActivity.isInitialized) currentActivity.text = preview.ifBlank { "No active source" }
             if (::appSourceStatus.isInitialized) appSourceStatus.text = intent.getStringExtra(PresenceEngineService.EXTRA_APP_TRACKING_STATUS).orEmpty()
             if (::mediaSourceStatus.isInitialized) mediaSourceStatus.text = intent.getStringExtra(PresenceEngineService.EXTRA_MEDIA_TRACKING_STATUS).orEmpty()
             updateRuntimeToggle()
@@ -2261,8 +2406,8 @@ class MainActivity : Activity() {
 
     private fun renderDeveloperStatus(intent: Intent? = null) {
         if (::developerEngineStatus.isInitialized) {
-            developerEngineStatus.text = "ENGINE / ${intent?.getStringExtra(PresenceEngineService.EXTRA_ENGINE_STATE) ?: runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED").orEmpty()}"
-            developerRpcStatus.text = "GATEWAY / ${intent?.getStringExtra(PresenceEngineService.EXTRA_GATEWAY_STATE) ?: runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED").orEmpty()}"
+            developerEngineStatus.text = "ENGINE · ${intent?.getStringExtra(PresenceEngineService.EXTRA_ENGINE_STATE) ?: runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED").orEmpty()}"
+            developerRpcStatus.text = "GATEWAY · ${intent?.getStringExtra(PresenceEngineService.EXTRA_GATEWAY_STATE) ?: runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED").orEmpty()}"
             developerMessage.text = intent?.getStringExtra(PresenceEngineService.EXTRA_STATUS_MESSAGE)
                 ?: runtime.getString(PresenceEngineService.KEY_STATUS_MESSAGE, "No status").orEmpty()
             developerActivity.text = intent?.getStringExtra(PresenceEngineService.EXTRA_PRESENCE_PREVIEW)
@@ -2273,27 +2418,44 @@ class MainActivity : Activity() {
     }
 
     private fun renderDashboardStatus() {
-        engineStatus.text = "ENGINE / ${runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, "STOPPED")}" 
-        discordStatus.text = "GATEWAY / ${runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, "GATEWAY_DISCONNECTED")}" 
-        statusMessage.text = runtime.getString(PresenceEngineService.KEY_STATUS_MESSAGE, "Press TURN ON to start local detection and connect Discord together.").orEmpty()
-        currentActivity.text = runtime.getString(PresenceEngineService.KEY_PRESENCE_PREVIEW, "No active source").orEmpty()
+        val engine = runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, PresenceEngineService.STATE_STOPPED).orEmpty()
+        val gateway = runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, DiscordGatewayPublisher.STATE_DISCONNECTED).orEmpty()
+        val preview = runtime.getString(PresenceEngineService.KEY_PRESENCE_PREVIEW, "No active source").orEmpty()
+        engineStatus.text = engineSignalLabel(engine)
+        discordStatus.text = gatewaySignalLabel(gateway)
+        activitySignalStatus.text = activitySignalLabel(preview)
+        statusMessage.text = runtime.getString(PresenceEngineService.KEY_STATUS_MESSAGE, "Turn on Gecko to start detection and connect Discord.").orEmpty()
+        currentActivity.text = preview
         appSourceStatus.text = runtime.getString(PresenceEngineService.KEY_APP_TRACKER_STATUS, "App detector not started").orEmpty()
         mediaSourceStatus.text = runtime.getString(PresenceEngineService.KEY_MEDIA_TRACKER_STATUS, "Media detector not started").orEmpty()
         updateRuntimeToggle()
-        updateRuntimeStatusColors(
-            runtime.getString(PresenceEngineService.KEY_ENGINE_STATE, PresenceEngineService.STATE_STOPPED),
-            runtime.getString(PresenceEngineService.KEY_GATEWAY_STATE, DiscordGatewayPublisher.STATE_DISCONNECTED),
-        )
+        updateRuntimeStatusColors(engine, gateway)
+    }
+
+    private fun engineSignalLabel(state: String): String = when (state) {
+        PresenceEngineService.STATE_RUNNING -> "Running"
+        PresenceEngineService.STATE_STARTING -> "Starting"
+        PresenceEngineService.STATE_ERROR -> "Error"
+        PresenceEngineService.STATE_STOPPED -> "Off"
+        else -> "Unknown"
     }
 
     private fun updateRuntimeStatusColors(engine: String?, gateway: String?) {
         if (::engineStatus.isInitialized) engineStatus.setTextColor(
-            if (engine == PresenceEngineService.STATE_RUNNING) COLOR_GREEN else COLOR_MUTED,
+            when (engine) {
+                PresenceEngineService.STATE_RUNNING -> COLOR_GREEN
+                PresenceEngineService.STATE_ERROR -> COLOR_MAGENTA
+                else -> COLOR_MUTED
+            },
+        )
+        if (::activitySignalStatus.isInitialized) activitySignalStatus.setTextColor(
+            if (activitySignalStatus.text == "Selected") COLOR_ACCENT else COLOR_MUTED,
         )
         if (::discordStatus.isInitialized) discordStatus.setTextColor(
-            when (gateway) {
-                DiscordGatewayPublisher.STATE_CONNECTED -> COLOR_CYAN
-                DiscordGatewayPublisher.STATE_ERROR -> COLOR_MAGENTA
+            when {
+                gateway == DiscordGatewayPublisher.STATE_CONNECTED -> COLOR_CYAN
+                gateway == DiscordGatewayPublisher.STATE_ERROR -> COLOR_MAGENTA
+                gateway.orEmpty().contains("CONNECTING") || gateway.orEmpty().contains("IDENTIFY") || gateway.orEmpty().contains("RECONNECT") -> COLOR_CYAN
                 else -> COLOR_MUTED
             },
         )
@@ -2309,7 +2471,7 @@ class MainActivity : Activity() {
         val on = runtimeIsOn()
         runtimeToggleButton?.apply {
             text = if (on) "TURN OFF" else "TURN ON"
-            background = outline(if (on) COLOR_MAGENTA else COLOR_ACCENT, if (on) COLOR_MAGENTA else COLOR_ACCENT)
+            background = interactiveBackground(if (on) COLOR_MAGENTA else COLOR_ACCENT, if (on) COLOR_MAGENTA else COLOR_ACCENT)
             setTextColor(COLOR_BACKGROUND)
         }
     }
@@ -2368,22 +2530,39 @@ class MainActivity : Activity() {
             .onFailure { Toast.makeText(this, "Android settings page is unavailable on this device", Toast.LENGTH_SHORT).show() }
     }
 
+    private fun addSignalNode(parent: LinearLayout, label: String, status: TextView) {
+        val node = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        node.addView(text(label, 10, COLOR_MUTED, true, mono = true))
+        node.addView(status, marginTop(4))
+        parent.addView(node, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
+    private fun activitySignalLabel(preview: String): String =
+        if (preview.isBlank() || preview.equals("No active source", ignoreCase = true)) "No activity" else "Selected"
+
+    private fun gatewaySignalLabel(state: String): String = when {
+        state == DiscordGatewayPublisher.STATE_CONNECTED -> "Connected"
+        state == DiscordGatewayPublisher.STATE_ERROR -> "Error"
+        state.contains("CONNECTING", ignoreCase = true) || state.contains("IDENTIFY", ignoreCase = true) -> "Connecting"
+        state.contains("RECONNECT", ignoreCase = true) || state.contains("RESUM", ignoreCase = true) -> "Reconnecting"
+        else -> "Disconnected"
+    }
+
     private fun sectionTitle(title: String, subtitle: String): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        addView(text(title, 19, COLOR_TEXT, true).apply { letterSpacing = -0.02f })
-        addView(text(subtitle, 11, COLOR_MUTED), marginTop(5))
+        addView(text(title, 24, COLOR_TEXT, true).apply {
+            letterSpacing = -0.015f
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
+        })
+        addView(text(subtitle, 14, COLOR_MUTED), marginTop(6))
+        setPadding(0, 0, 0, dp(4))
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), dp(14), dp(14), dp(14))
-        background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(COLOR_GLASS_TOP, COLOR_PANEL),
-        ).apply {
-            setStroke(dp(1), COLOR_LINE)
-            cornerRadius = dp(9).toFloat()
-        }
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        background = surfaceBackground(COLOR_PANEL, 18f)
+        elevation = dp(1).toFloat()
     }
 
     private fun text(
@@ -2394,36 +2573,70 @@ class MainActivity : Activity() {
         mono: Boolean = false,
     ): TextView = TextView(this).apply {
         text = value
-        textSize = sizeSp.toFloat()
+        textSize = sizeSp.coerceAtLeast(if (mono) 11 else 12).toFloat()
         setTextColor(color)
-        typeface = if (mono) Typeface.MONOSPACE else if (bold) Typeface.create("sans-serif", Typeface.BOLD) else Typeface.create("sans-serif", Typeface.NORMAL)
-        if (bold) setTypeface(typeface, Typeface.BOLD)
-        setLineSpacing(dp(2).toFloat(), 1f)
+        typeface = when {
+            mono && bold -> Typeface.create("monospace", Typeface.BOLD)
+            mono -> Typeface.MONOSPACE
+            bold -> Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            else -> Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        setLineSpacing(dp(3).toFloat(), 1.04f)
     }
 
     private fun actionButton(label: String, primary: Boolean, action: () -> Unit): Button = Button(this).apply {
         text = label
-        textSize = 11f
+        textSize = 13f
         isAllCaps = false
-        typeface = Typeface.MONOSPACE
-        setTextColor(if (primary) COLOR_BACKGROUND else COLOR_TEXT)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(COLOR_MUTED, if (primary) COLOR_BACKGROUND else COLOR_TEXT),
+        ))
         minHeight = dp(48)
-        setPadding(dp(12), dp(7), dp(12), dp(7))
-        background = outline(if (primary) COLOR_ACCENT else COLOR_TEXT_SECONDARY, if (primary) COLOR_ACCENT else COLOR_PANEL)
+        setPadding(dp(16), dp(8), dp(16), dp(8))
+        background = interactiveBackground(
+            fill = if (primary) COLOR_ACCENT else COLOR_PANEL_RAISED,
+            focus = if (primary) COLOR_ACCENT else COLOR_TEXT_SECONDARY,
+        )
         setOnClickListener { action() }
     }
 
     private fun divider(): View = View(this).apply {
-        setBackgroundColor(COLOR_LINE)
+        setBackgroundColor(COLOR_DIVIDER)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
     }
 
     private fun solid(color: Int): GradientDrawable = GradientDrawable().apply { setColor(color); cornerRadius = 0f }
 
-    private fun outline(stroke: Int, fill: Int = COLOR_PANEL): GradientDrawable = GradientDrawable().apply {
+    private fun outline(stroke: Int, fill: Int = COLOR_PANEL_RAISED): GradientDrawable = GradientDrawable().apply {
         setColor(fill)
         setStroke(dp(1), stroke)
-        cornerRadius = dp(9).toFloat()
+        cornerRadius = dp(14).toFloat()
+    }
+
+    private fun surfaceBackground(fill: Int, radiusDp: Float): GradientDrawable = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(radiusDp.toInt()).toFloat()
+    }
+
+    private fun inputBackground(): Drawable = StateListDrawable().apply {
+        addState(intArrayOf(-android.R.attr.state_enabled), outline(COLOR_LINE, COLOR_PANEL))
+        addState(intArrayOf(android.R.attr.state_focused), outline(COLOR_ACCENT).apply { setStroke(dp(2), COLOR_ACCENT) })
+        addState(intArrayOf(), outline(COLOR_LINE))
+    }
+
+    private fun interactiveBackground(fill: Int, focus: Int): Drawable {
+        val normal = surfaceBackground(fill, 18f)
+        val focused = surfaceBackground(fill, 18f).apply { setStroke(dp(2), focus) }
+        val disabled = surfaceBackground(COLOR_PANEL, 18f)
+        val states = StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled), disabled)
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(), normal)
+        }
+        val mask = surfaceBackground(Color.WHITE, 18f)
+        return RippleDrawable(ColorStateList.valueOf(Color.argb(42, 255, 255, 255)), states, mask)
     }
 
     private fun marginTop(value: Int): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
