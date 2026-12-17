@@ -666,9 +666,9 @@ class MainActivity : Activity() {
         val detailsLabel = text("DETAILS", 10, COLOR_MUTED, true, mono = true)
         val stateLabel = text("STATE", 10, COLOR_MUTED, true, mono = true)
         val streamUrlLabel = text("STREAMING URL", 10, COLOR_MUTED, true, mono = true)
-        val largeImage = textField("Large image: picked artwork, HTTPS URL, mp: reference, or asset ID", "studio_draft_large_image", "", 300, uriInput)
+        val largeImage = textField("Large image: picked artwork, HTTPS URL, or asset ID", "studio_draft_large_image", "", 300, uriInput)
         val largeTooltip = textField("Large image tooltip", "studio_draft_large_tooltip", "", 128)
-        val smallImage = textField("Small image: picked artwork, HTTPS URL, mp: reference, or asset ID", "studio_draft_small_image", "", 300, uriInput)
+        val smallImage = textField("Small image: picked artwork, HTTPS URL, or asset ID", "studio_draft_small_image", "", 300, uriInput)
         val smallTooltip = textField("Small image tooltip", "studio_draft_small_tooltip", "", 128)
         val button1Label = textField("Button 1 label", "studio_draft_button1_label", "", 32)
         val button1Url = textField("Button 1 HTTPS URL", "studio_draft_button1_url", "", 512, uriInput)
@@ -1899,7 +1899,7 @@ class MainActivity : Activity() {
                         }
                     }
                     if (!scaled.isRecycled) scaled.recycle()
-                    val result = if (finalBytes.size > app.geckopresence.host.core.ArtworkMediaPolicy.MAX_STATIC_BYTES ||
+                    val result = if (!app.geckopresence.host.core.ArtworkMediaPolicy.isWithinStaticCropLimit(finalBytes.size.toLong()) ||
                         app.geckopresence.host.core.ArtworkMediaPolicy.detectImage(finalBytes) == null
                     ) ArtworkGalleryStore.ImportResult.Rejected("Cropped image is still larger than 8 MiB. Zoom out or use a simpler image.")
                     else ArtworkGalleryStore.importEditedBytes(this, finalBytes, displayName)

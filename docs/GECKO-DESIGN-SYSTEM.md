@@ -24,7 +24,7 @@ The preview keeps activity type, formatted headline, details, state, elapsed/cou
 
 ## Artwork and privacy
 
-Gallery imports stay private by default. Automatic public hosting remains a separate opt-in through the user's Discord webhook. Gecko uploads the image as a webhook attachment and uses Discord's `mp:` media-proxy reference; it does not add a third-party host. Stable `gecko:<id>` references continue to be re-hosted before the 12-hour reference expiry. Automatic artwork cache remains bounded at 200 SHA-256 keyed entries and does not consume the user's 40-item Gallery quota.
+Gallery imports stay private by default. Automatic public hosting stays inactive until the user saves their own Discord webhook. Gecko uploads the image as a webhook attachment, validates the signed Discord CDN attachment URL, and sends that HTTPS URL directly in the activity; it does not add a third-party host or construct `mp:` references. Stable `gecko:<id>` references continue to be re-hosted before the signed URL expires. The automatic artwork cache is bounded at 200 entries, keyed by content SHA-256 plus a one-way hash of the webhook identity, and does not consume the user's 40-item Gallery quota. Gallery import is capped at 50 MiB per image and Discord upload at 25,000,000 bytes.
 
 The Discord session import remains an isolated WebView flow, not OAuth2. The credential remains encrypted locally with Android Keystore and must never appear in UI logs or copy actions.
 
@@ -34,4 +34,4 @@ The Discord session import remains an isolated WebView flow, not OAuth2. The cre
 - Preserve system-bar and IME inset handling.
 - Keep interactive targets at least 48dp high and text in `sp`.
 - Do not add a UI framework dependency or migrate to Compose for visual consistency alone.
-- Automation remains disabled by default where existing configuration requires opt-in. No Experimental routes or features exist in the inspected implementation.
+- Automation remains disabled by default where existing configuration requires opt-in. The Experimental multi-activity route is a separate opt-in documented in `DISCORD_GATEWAY.md`.

@@ -9,9 +9,10 @@ Current 0.6.6+ implementation references:
 
 Gecko 0.6.5 removed the Discord Social SDK AAR, JNI bridge, CMake project, and native Discord SDK bootstrap. The transport is Kotlin/Ktor only.
 
-## Artwork hosting references (0.6.6)
+## Current artwork delivery boundary
 
-- The Discord artwork transport uses the user's own Discord webhook: `POST` the image as a multipart attachment to the webhook execute endpoint, then convert the returned signed `cdn.discordapp.com` attachment URL into an `mp:` media-proxy reference. No third-party image host, Worker, or Gecko server is involved.
-- `DiscordArtworkUploader` pins `discord.com`, disables redirects, bounds connect/read timeouts and response bytes (64 KB), validates the returned message ID and attachment CDN host, and deletes obsolete webhook messages best-effort.
-- Studio and app profiles persist a stable `gecko:<id>` local reference. `ArtworkAutoPublisher` re-hosts and re-registers the image before the 12-hour media-proxy reference TTL expires, with a bounded 200-entry SHA-256 URL cache and in-memory bitmap processing.
-- The webhook URL is stored as AES-GCM ciphertext under a dedicated Android Keystore key (`ArtworkUploadCredentialVault`); automatic artwork defaults on but is inactive until a webhook is saved. Legacy Imgur URL records remain readable for migration/backwards compatibility.
+- Gecko uploads Gallery, Studio and automatic artwork bytes to the user's own Discord webhook. The webhook URL remains in the dedicated encrypted credential vault; it is not stored in cache metadata or logs.
+- The upload response supplies a signed Discord CDN attachment URL. Gecko sends that HTTPS URL directly in the presence activity; it never constructs an `mp:` media-proxy reference. No Cloudflare Worker, R2 bucket, Imgur host, self-hosted image endpoint, or third-party image host is part of the current delivery path.
+- The local automatic-artwork cache is keyed by the content SHA-256 plus a one-way hash of the normalized webhook identity, so a cache hit or eviction cannot reuse or delete an attachment belonging to a different webhook.
+- Automatic artwork is on by default but stays inactive until a Discord webhook is saved. Manually selected Gallery artwork is resolved when the user applies it to an activity.
+- Gallery imports are capped at 50 MiB per image, while Discord upload delivery is capped at 25,000,000 bytes; the total Gallery remains bounded by its existing item and aggregate-storage limits.

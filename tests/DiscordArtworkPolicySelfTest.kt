@@ -38,30 +38,19 @@ fun main() {
     check(!DiscordArtworkPolicy.isSafeAttachmentCdnUrl("https://user@cdn.discordapp.com/attachments/1/2/a.png"))
     check(!DiscordArtworkPolicy.isSafeAttachmentCdnUrl(cdn + "#frag"))
 
-    // Media-proxy reference
-    check(DiscordArtworkPolicy.toMediaProxyReference("external/abc123/https/cdn.discordapp.com/attachments/1/2/a.png") ==
-        "mp:external/abc123/https/cdn.discordapp.com/attachments/1/2/a.png")
-    check(DiscordArtworkPolicy.toMediaProxyReference("attachments/1/2/a.png") == null)
-    check(DiscordArtworkPolicy.toMediaProxyReference("/external/abc123/https/cdn.discordapp.com/attachments/1/2/a.png") ==
-        "mp:external/abc123/https/cdn.discordapp.com/attachments/1/2/a.png")
-    check(DiscordArtworkPolicy.toMediaProxyReference("external/" + "a".repeat(350)) ==
-        "mp:external/" + "a".repeat(350))
-    check(DiscordArtworkPolicy.toMediaProxyReference("external/" + "a".repeat(513)) == null)
-    check(DiscordArtworkPolicy.toMediaProxyReference("external/a b") == null)
-
-    // Signed attachment URLs retain their CDN path and signature in mp: form.
+    // Signed attachment URLs are valid outbound HTTPS references and legacy mp: values are rejected.
     val signedAttachment =
         "https://cdn.discordapp.com/attachments/111111111111111111/222222222222222222/cover.png?ex=1&is=2&hm=abc"
-    val signedReference =
-        "mp:attachments/111111111111111111/222222222222222222/cover.png?ex=1&is=2&hm=abc"
-    check(DiscordArtworkPolicy.toMediaProxyReference(signedAttachment) == signedReference)
-    check(DiscordArtworkPolicy.toMediaProxyReference(signedReference) == signedReference)
-    check(DiscordArtworkPolicy.toMediaProxyReference(
+    check(DiscordArtworkPolicy.isSafeAttachmentCdnUrl(signedAttachment))
+    check(DiscordArtworkPolicy.isLegacyMediaProxyReference("mp:attachments/111111111111111111/222222222222222222/cover.png?ex=1&is=2&hm=abc"))
+    check(!DiscordArtworkPolicy.isSafeOutboundArtworkReference("mp:attachments/111111111111111111/222222222222222222/cover.png?ex=1&is=2&hm=abc"))
+    check(DiscordArtworkPolicy.isSafeOutboundArtworkReference(signedAttachment))
+    check(DiscordArtworkPolicy.isSafeOutboundArtworkReference(
         signedAttachment.replace("cdn.discordapp.com", "media.discordapp.net")
-    ) == signedReference)
-    check(DiscordArtworkPolicy.toMediaProxyReference(
+    ))
+    check(!DiscordArtworkPolicy.isSafeOutboundArtworkReference(
         signedAttachment.replace("cdn.discordapp.com", "evil.example")
-    ) == null)
+    ))
 
     // Local gallery references
     val galleryId = "01234567-89ab-cdef-0123-456789abcdef"
@@ -80,5 +69,5 @@ fun main() {
     check(!DiscordArtworkPolicy.isFresh(0L, now))
     check(!DiscordArtworkPolicy.isFresh(now + 1L, now))
 
-    println("DiscordArtworkPolicySelfTest: webhook, CDN, media-proxy, local-reference and TTL cases passed")
+    println("DiscordArtworkPolicySelfTest: webhook, CDN, HTTPS outbound, legacy mp rejection, local-reference and TTL cases passed")
 }

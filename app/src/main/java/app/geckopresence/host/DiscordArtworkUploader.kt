@@ -12,8 +12,8 @@ import java.util.UUID
 /**
  * Discord-native artwork transport. No third-party host is involved:
  *  1. POST the image to the user's own private webhook -> signed attachment CDN URL.
- *  2. Convert that signed CDN URL into a media-proxy path ("mp:" reference).
- *  3. Optionally delete the webhook message once the reference is obsolete.
+ *  2. Send that HTTPS CDN URL directly in the Gateway activity's image asset.
+ *  3. Optionally delete the obsolete webhook message once the cache entry is replaced.
  *
  * All requests go only to discord.com, redirects are disabled, and credentials are never logged.
  */
@@ -29,7 +29,7 @@ object DiscordArtworkUploader {
 
     data class Hosted(val attachmentUrl: String, val messageId: String)
 
-    data class Registered(val mediaProxyReference: String, val messageId: String)
+    data class Registered(val attachmentUrl: String, val messageId: String)
 
     fun uploadAndReference(
         webhookUrl: String,
@@ -41,14 +41,12 @@ object DiscordArtworkUploader {
             is Result.Failure -> return upload
         }
 
-        // Keep the signed Discord CDN attachment URL intact.
-        val reference = DiscordArtworkPolicy.toMediaProxyReference(hosted.attachmentUrl)
-        if (reference == null) {
+        if (!DiscordArtworkPolicy.isSafeOutboundArtworkReference(hosted.attachmentUrl)) {
             deleteWebhookMessage(webhookUrl, hosted.messageId)
-            return Result.Failure("Discord attachment URL could not be converted to an artwork reference.")
+            return Result.Failure("Discord attachment URL failed validation.")
         }
 
-        return Result.Success(Registered(reference, hosted.messageId))
+        return Result.Success(Registered(hosted.attachmentUrl, hosted.messageId))
     }
 
     fun uploadToWebhook(webhookUrl: String, bytes: ByteArray, sha256: String): Result<Hosted> {
@@ -57,8 +55,8 @@ object DiscordArtworkUploader {
         }
         val webhook = DiscordArtworkPolicy.normalizeWebhookUrl(webhookUrl)
             ?: return Result.Failure("Webhook URL is invalid. Use a Discord webhook URL from your own server.")
-        if (bytes.isEmpty() || bytes.size > ArtworkMediaPolicy.MAX_DISCORD_UPLOAD_BYTES) {
-            return Result.Failure("Artwork is empty or exceeds the 25 MB delivery limit.")
+        if (!ArtworkMediaPolicy.isWithinDiscordUploadLimit(bytes.size.toLong())) {
+            return Result.Failure("Artwork is empty or exceeds the 25,000,000-byte Discord upload limit.")
         }
         val format = ArtworkMediaPolicy.detectImage(bytes)
             ?: return Result.Failure("Only JPEG, PNG, WebP and GIF images can be uploaded.")

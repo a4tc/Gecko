@@ -5,9 +5,10 @@ import java.security.MessageDigest
 
 /** Pure validation rules for local artwork and externally hosted image references. */
 object ArtworkMediaPolicy {
-    const val MAX_FILE_BYTES = 50 * 1024 * 1024
     const val MAX_DISCORD_UPLOAD_BYTES = 25_000_000
-    const val MAX_STATIC_BYTES = 8 * 1024 * 1024
+    const val MAX_GALLERY_IMPORT_BYTES = 50L * 1024L * 1024L
+    const val MAX_FILE_BYTES = MAX_GALLERY_IMPORT_BYTES
+    const val MAX_STATIC_BYTES = 8L * 1024L * 1024L
     const val MAX_TOTAL_BYTES = 64L * 1024L * 1024L
     const val MAX_ITEMS = 40
     const val MAX_WIDTH_OR_HEIGHT = 8192
@@ -31,6 +32,12 @@ object ArtworkMediaPolicy {
     fun hasValidDimensions(width: Int, height: Int): Boolean =
         width in 1..MAX_WIDTH_OR_HEIGHT && height in 1..MAX_WIDTH_OR_HEIGHT &&
             width.toLong() * height.toLong() <= MAX_PIXEL_COUNT
+
+    fun isWithinDiscordUploadLimit(byteCount: Long): Boolean = byteCount in 1..MAX_DISCORD_UPLOAD_BYTES.toLong()
+
+    fun isWithinGalleryImportLimit(byteCount: Long): Boolean = byteCount in 1..MAX_GALLERY_IMPORT_BYTES
+
+    fun isWithinStaticCropLimit(byteCount: Long): Boolean = byteCount in 1..MAX_STATIC_BYTES
 
     fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it) }

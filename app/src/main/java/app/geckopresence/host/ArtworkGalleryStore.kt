@@ -13,7 +13,7 @@ import java.util.UUID
 
 /** Private local artwork library. Hosting for Discord is resolved on demand by ArtworkAutoPublisher; no remote URL is persisted here. */
 object ArtworkGalleryStore {
-    const val MAX_FILE_BYTES = ArtworkMediaPolicy.MAX_FILE_BYTES
+    const val MAX_FILE_BYTES = ArtworkMediaPolicy.MAX_GALLERY_IMPORT_BYTES
     private const val MAX_ITEMS = ArtworkMediaPolicy.MAX_ITEMS
     private const val MAX_TOTAL_BYTES = ArtworkMediaPolicy.MAX_TOTAL_BYTES
     private const val PREFS = "gpb_artwork_gallery"
@@ -49,7 +49,7 @@ object ArtworkGalleryStore {
                     val count = input.read(buffer)
                     if (count < 0) break
                     total += count
-                    if (total > MAX_FILE_BYTES) return ImportResult.Rejected("Image exceeds the 50 MiB original-file limit.")
+                    if (!ArtworkMediaPolicy.isWithinGalleryImportLimit(total.toLong())) return ImportResult.Rejected("Image exceeds the 50 MiB Gallery import limit.")
                     output.write(buffer, 0, count)
                 }
                 output.toByteArray()
@@ -77,7 +77,10 @@ object ArtworkGalleryStore {
             runCatching { candidate.isFile && candidate.canonicalFile.parentFile == canonicalDirectory }.getOrDefault(false)
         }
         if (localFiles.size >= MAX_ITEMS) return ImportResult.Rejected("Gallery is full (maximum $MAX_ITEMS images).")
-        if (bytes.isEmpty() || bytes.size > MAX_FILE_BYTES) return ImportResult.Rejected("Image exceeds the 50 MiB original-file limit.")
+        if (!ArtworkMediaPolicy.isWithinGalleryImportLimit(bytes.size.toLong())) {
+            if (bytes.isEmpty()) return ImportResult.Rejected("The selected image is empty.")
+            return ImportResult.Rejected("Image exceeds the 50 MiB Gallery import limit.")
+        }
         val detected = ArtworkMediaPolicy.detectImage(bytes)
             ?: return ImportResult.Rejected("Only JPEG, PNG, WebP and GIF images are supported.")
         val width: Int

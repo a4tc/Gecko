@@ -23,4 +23,4 @@ Gecko now uses active-session change notifications and controller callbacks as t
 
 ## Discord artwork boundary
 
-The code posts uploaded artwork to the user's own Discord webhook and converts the returned attachment URL into a Discord `mp:` media-proxy reference. It does not use Imgur, a third-party image host, or Kizzy's private proxy/API. No webhook is configured by default; automatic artwork activates only after the user saves their own webhook URL in Settings.
+The current code uploads artwork to the user's own Discord webhook, validates the returned signed Discord CDN attachment URL, and sends that HTTPS URL directly in the activity. It does not use Imgur, Cloudflare/R2, a self-hosted endpoint, or Kizzy's private relay/API. Automatic media and application artwork is on by default but stays inactive until a Discord webhook is configured. The normal-user Gateway session used by Gecko remains an undocumented compatibility path, not an official Discord API.

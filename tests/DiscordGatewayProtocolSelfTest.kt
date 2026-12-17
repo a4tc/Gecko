@@ -118,7 +118,7 @@ object DiscordGatewayProtocolSelfTest {
         check(sequence3["details"] == "DETAILS_A" && sequence3["state"] == GatewayJsonNull)
         check(sequence4["details"] == GatewayJsonNull && sequence4["state"] == GatewayJsonNull)
 
-        // Preserve Discord's mp: attachment reference in the outgoing Gateway payload.
+        // Signed HTTPS CDN attachment reference goes straight into the outgoing Gateway payload.
         val customStatusUpdate = DiscordGatewayProtocol.presenceUpdate(
             PresenceActivity(
                 name = "This name must not be sent",
@@ -139,17 +139,23 @@ object DiscordGatewayProtocolSelfTest {
             "state" to "Taking a break",
         ))
 
-        val mpReference =
-            "mp:attachments/1/2/cover.webp?ex=1&is=2&hm=abc"
-        val mpActivity = PresenceActivity(
+        val attachmentUrl =
+            "https://cdn.discordapp.com/attachments/111111111111111111/222222222222222222/cover.webp?ex=1&is=2&hm=abc"
+        val httpsActivity = PresenceActivity(
             name = "External artwork",
-            largeImage = PresenceAsset(mpReference, "Registered artwork"),
+            largeImage = PresenceAsset(attachmentUrl, "Registered artwork"),
         )
-        val mpUpdate = DiscordGatewayProtocol.presenceUpdate(mpActivity, 1569772369344602173L)
-        val mpData = mpUpdate.data as Map<*, *>
-        val mpWireActivity = (mpData["activities"] as List<*>).single() as Map<*, *>
-        val mpAssets = mpWireActivity["assets"] as Map<*, *>
-        check(mpAssets["large_image"] == mpReference)
+        val httpsUpdate = DiscordGatewayProtocol.presenceUpdate(httpsActivity, 1569772369344602173L)
+        val httpsData = httpsUpdate.data as Map<*, *>
+        val httpsWireActivity = (httpsData["activities"] as List<*>).single() as Map<*, *>
+        val httpsAssets = httpsWireActivity["assets"] as Map<*, *>
+        check(httpsAssets["large_image"] == attachmentUrl)
+
+        val legacyMpActivity = PresenceActivity(
+            name = "Legacy artwork",
+            largeImage = PresenceAsset("mp:attachments/1/2/cover.webp?ex=1&is=2&hm=abc", "Legacy artwork"),
+        )
+        check(legacyMpActivity.validate().isNotEmpty())
         check(assets["large_text"] == "Large artwork")
         check(assets["large_url"] == "https://example.com/large")
         check(assets["small_image"] == "https://cdn.example/small.webp")

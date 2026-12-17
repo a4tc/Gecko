@@ -21,17 +21,15 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
- * Resolves app/media/gallery artwork into a Discord media-proxy reference ("mp:...") without any
- * third-party host. Images go to the user's own private webhook and are converted directly into
- * Discord media-proxy references. Everything runs on one background thread and never blocks
- * presence tracking.
+ * Resolves app/media/gallery artwork into the signed Discord CDN HTTPS URL for its webhook attachment.
+ * No mp: reference is generated or sent. Processing never blocks presence tracking.
  */
 object ArtworkAutoPublisher {
     const val KEY_AUTO_ARTWORK = "artwork_auto_discord_v1"
     private const val PREFS_SETTINGS = "gpb_settings"
     private const val PREFS_CACHE = "gpb_artwork_discord_cache_v2"
     private const val LEGACY_PREFS_CACHE = "gpb_artwork_auto_cache"
-    private const val CACHE_PREFIX = "auto:"
+    private const val CACHE_PREFIX = "auto:v2:"
     private const val MAX_CACHE_ENTRIES = 200
     private const val MAX_DECODE_EDGE = 1_024
     private const val MAX_QUEUED_TASKS = 16
@@ -106,7 +104,7 @@ object ArtworkAutoPublisher {
         if (!accepted) onResolved(null, "Artwork queue is busy · try again")
     }
 
-    /** Resolves a stable "gecko:<gallery id>" reference into a fresh media-proxy reference. */
+    /** Resolves a stable "gecko:<gallery id>" reference into a fresh signed CDN HTTPS URL. */
     fun resolveGalleryReference(
         context: Context,
         galleryId: String,
@@ -152,27 +150,27 @@ object ArtworkAutoPublisher {
         return reference?.let { PresenceAsset(it, displayName.take(80)) to null } ?: (null to error)
     }
 
-    /** Returns (mp reference, null) or (null, human-readable reason). Serialized so one image uploads once. */
+    /** Returns (signed HTTPS CDN reference, null) or (null, human-readable reason). Serialized so one image uploads once. */
     private fun publishBytes(context: Context, bytes: ByteArray): Pair<String?, String?> = synchronized(publishLock) {
-        if (bytes.isEmpty() || bytes.size > ArtworkMediaPolicy.MAX_DISCORD_UPLOAD_BYTES) {
-            return null to "Artwork exceeds the 25 MB delivery limit"
+        if (!ArtworkMediaPolicy.isWithinDiscordUploadLimit(bytes.size.toLong())) {
+            return null to "Artwork is empty or exceeds the 25,000,000-byte Discord upload limit"
         }
         val webhook = loadWebhook(context)
             ?: return null to "Save a Discord webhook in Settings before artwork can be published"
         val hash = ArtworkMediaPolicy.sha256(bytes)
         val now = System.currentTimeMillis()
-        val cached = readCache(context, hash)
+        val cached = readCache(context, hash, webhook)
         if (cached != null && DiscordArtworkPolicy.isFresh(cached.createdAt, now)) return cached.reference to null
 
         return when (val result = DiscordArtworkUploader.uploadAndReference(webhook, bytes, hash)) {
             is DiscordArtworkUploader.Result.Success -> {
                 val registered = result.value
-                if (!writeCache(context, hash, registered.mediaProxyReference, registered.messageId, now, webhook)) {
+                if (!writeCache(context, hash, registered.attachmentUrl, registered.messageId, now, webhook)) {
                     null to "Artwork was registered but its local cache could not be updated"
                 } else {
                     // The replaced attachment is obsolete: remove it from the webhook channel.
                     cached?.messageId?.let { DiscordArtworkUploader.deleteWebhookMessage(webhook, it) }
-                    registered.mediaProxyReference to null
+                    registered.attachmentUrl to null
                 }
             }
             is DiscordArtworkUploader.Result.Failure -> null to result.message
@@ -185,16 +183,19 @@ object ArtworkAutoPublisher {
 
     private data class CacheEntry(val reference: String, val messageId: String, val createdAt: Long)
 
-    private fun readCache(context: Context, hash: String): CacheEntry? {
+    private fun cachePrefix(webhook: String): String =
+        CACHE_PREFIX + ArtworkMediaPolicy.sha256(webhook.toByteArray(Charsets.UTF_8)) + ":"
+
+    private fun readCache(context: Context, hash: String, webhook: String): CacheEntry? {
         if (!Regex("^[a-f0-9]{64}$").matches(hash)) return null
         val prefs = cachePrefs(context)
-        val key = CACHE_PREFIX + hash
+        val key = cachePrefix(webhook) + hash
         val raw = prefs.getString(key, null) ?: return null
         val json = runCatching { JSONObject(raw) }.getOrNull()
-        val reference = json?.optString("mp").orEmpty()
+        val reference = json?.optString("url").orEmpty()
         val messageId = json?.optString("messageId").orEmpty()
         val createdAt = json?.optLong("createdAt") ?: 0L
-        if (!reference.startsWith("mp:") || DiscordArtworkPolicy.toMediaProxyReference(reference) == null ||
+        if (!DiscordArtworkPolicy.isSafeOutboundArtworkReference(reference) ||
             !DiscordArtworkPolicy.isValidMessageId(messageId)
         ) {
             prefs.edit().remove(key).apply()
@@ -213,8 +214,9 @@ object ArtworkAutoPublisher {
     ): Boolean {
         if (!Regex("^[a-f0-9]{64}$").matches(hash)) return false
         val prefs = cachePrefs(context)
-        val value = JSONObject().put("mp", reference).put("messageId", messageId).put("createdAt", now).toString()
-        if (!prefs.edit().putString(CACHE_PREFIX + hash, value).commit()) return false
+        val prefix = cachePrefix(webhook)
+        val value = JSONObject().put("url", reference).put("messageId", messageId).put("createdAt", now).toString()
+        if (!prefs.edit().putString(prefix + hash, value).commit()) return false
 
         val entries = prefs.all.entries.asSequence()
             .filter { it.key.startsWith(CACHE_PREFIX) }
@@ -229,7 +231,9 @@ object ArtworkAutoPublisher {
             val editor = prefs.edit()
             evicted.forEach { (staleKey, _, staleMessage) ->
                 editor.remove(staleKey)
-                if (staleMessage.isNotBlank()) DiscordArtworkUploader.deleteWebhookMessage(webhook, staleMessage)
+                if (staleKey.startsWith(prefix) && staleMessage.isNotBlank()) {
+                    DiscordArtworkUploader.deleteWebhookMessage(webhook, staleMessage)
+                }
             }
             editor.apply()
         }

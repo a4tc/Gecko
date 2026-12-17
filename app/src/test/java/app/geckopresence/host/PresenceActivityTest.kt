@@ -72,6 +72,12 @@ class PresenceActivityTest {
         assertTrue(PresenceActivity(name = "Game", details = "").validate().isEmpty())
     }
 
+    @Test fun `accepts signed Discord CDN URLs and rejects legacy mp references`() {
+        val httpsUrl = "https://cdn.discordapp.com/attachments/111111111111111111/222222222222222222/cover.png?ex=1&is=2&hm=abc"
+        assertTrue(PresenceActivity(name = "Example", largeImage = PresenceAsset(httpsUrl)).validate().isEmpty())
+        assertTrue(PresenceActivity(name = "Example", largeImage = PresenceAsset("mp:attachments/1/2/cover.png")).validate().isNotEmpty())
+    }
+
     @Test fun `rejects unsafe urls and excess buttons`() {
         val activity = PresenceActivity(
             name = "Example",
