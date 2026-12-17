@@ -57,6 +57,7 @@ class PresenceEngineService : Service() {
                         }
                     }
                     ACTION_REFRESH_MEDIA -> updateMediaTracking()
+                    ACTION_REFRESH_PRESENCE -> applyPresenceSelection(currentSelection())
                 }
             } catch (exception: Exception) {
                 Log.e(TAG, "Source broadcast failed (${exception.javaClass.simpleName}): ${app.geckopresence.host.core.SensitiveDataRedactor.redact(exception.message.orEmpty())}")
@@ -79,7 +80,7 @@ class PresenceEngineService : Service() {
                 }
                 expired
             }
-            if (changed) applyPresenceWinner(currentWinner())
+            if (changed) applyPresenceSelection(currentSelection())
             if (engineState == STATE_RUNNING) mainHandler.postDelayed(this, EXPIRY_SWEEP_INTERVAL_MS)
         }
     }
@@ -237,6 +238,7 @@ class PresenceEngineService : Service() {
             addAction(ACTION_BROWSER_PRESENCE)
             addAction(ACTION_BROWSER_CLEAR)
             addAction(ACTION_REFRESH_MEDIA)
+            addAction(ACTION_REFRESH_PRESENCE)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(
@@ -485,33 +487,51 @@ class PresenceEngineService : Service() {
     }
 
     private fun updatePresenceCandidates(transform: (Map<String, PresenceUpdate>) -> Map<String, PresenceUpdate>) {
-        val winner = synchronized(presenceLock) {
+        val selection = synchronized(presenceLock) {
             val updated = transform(PresenceSourceArbiter.active(presenceCandidates))
             presenceCandidates.clear()
             presenceCandidates.putAll(updated)
-            PresenceSourceArbiter.winner(presenceCandidates)
+            currentSelectionLocked()
         }
-        applyPresenceWinner(winner)
+        applyPresenceSelection(selection)
     }
 
-    private fun currentWinner(): PresenceUpdate? = synchronized(presenceLock) {
-        PresenceSourceArbiter.winner(presenceCandidates)
+    private fun currentSelection(): PresenceSelection = synchronized(presenceLock) {
+        currentSelectionLocked()
     }
 
-    private fun applyPresenceWinner(winner: PresenceUpdate?) {
+    private fun currentSelectionLocked(): PresenceSelection {
+        val active = PresenceSourceArbiter.active(presenceCandidates)
+        val experimental = getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
+            .getBoolean(KEY_MULTI_ACTIVITY_ENABLED, false)
+        val candidates = if (experimental) {
+            PresenceSourceArbiter.select(active)
+        } else {
+            listOfNotNull(PresenceSourceArbiter.winner(active))
+        }
+        return PresenceSelection(candidates)
+    }
+
+    private fun applyPresenceSelection(selection: PresenceSelection) {
+        val winner = selection.candidates.firstOrNull()
         latestPresence = winner
-        recordEvent("Presence selected: source=${winner?.sourceType ?: "none"}")
+        recordEvent("Presence selected: source=${winner?.sourceType ?: "none"} count=${selection.candidates.size}")
         val globalStatus = getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
             .getString(KEY_PRESENCE_STATUS, "online")
             .orEmpty()
         val selectedStatus = winner?.accountStatus ?: globalStatus
-        gatewayPublisher?.publish(winner?.let(PresenceActivityMapper::fromUpdate), selectedStatus)
+        gatewayPublisher?.publishActivities(selection.candidates.map(PresenceActivityMapper::fromUpdate), selectedStatus)
         publishStatus()
     }
 
     private fun publishStatus(message: String? = null) {
         val statusMessage = message ?: lastStatusMessage
-        val preview = latestPresence?.let(::previewText) ?: "No active source"
+        val previewCandidates = synchronized(presenceLock) { currentSelectionLocked().candidates }
+        val preview = if (previewCandidates.isEmpty()) {
+            "No active source"
+        } else {
+            previewCandidates.joinToString("\n\n") { previewText(it) }
+        }
         getSharedPreferences(PREFS_RUNTIME, MODE_PRIVATE).edit()
             .putString(KEY_ENGINE_STATE, engineState)
             .putString(KEY_GATEWAY_STATE, gatewayState)
@@ -619,11 +639,14 @@ class PresenceEngineService : Service() {
         super.onDestroy()
     }
 
+    private data class PresenceSelection(val candidates: List<PresenceUpdate>)
+
     companion object {
         const val ACTION_START = "app.geckopresence.host.action.START"
         const val ACTION_UPDATE_APP_TRACKING = "app.geckopresence.host.action.UPDATE_APP_TRACKING"
         const val ACTION_UPDATE_MEDIA_TRACKING = "app.geckopresence.host.action.UPDATE_MEDIA_TRACKING"
         const val ACTION_REFRESH_MEDIA = "app.geckopresence.host.action.REFRESH_MEDIA"
+        const val ACTION_REFRESH_PRESENCE = "app.geckopresence.host.action.REFRESH_PRESENCE"
         const val ACTION_APPLY_MANUAL = "app.geckopresence.host.action.APPLY_MANUAL"
         const val ACTION_CLEAR_MANUAL = "app.geckopresence.host.action.CLEAR_MANUAL"
         const val ACTION_BROWSER_PRESENCE = "app.geckopresence.host.action.BROWSER_PRESENCE"
@@ -663,6 +686,7 @@ class PresenceEngineService : Service() {
         const val KEY_TRACK_MEDIA_SESSIONS = "track_media_sessions"
         const val KEY_AUTO_SOURCES_ENABLED = "auto_sources_enabled"
         const val KEY_PRESENCE_STATUS = "presence_status"
+        const val KEY_MULTI_ACTIVITY_ENABLED = "experimental_multi_activity_enabled"
         const val KEY_MANUAL_ACTIVITY_TYPE = "manual_presence_activity_type"
         const val KEY_MANUAL_STREAM_URL = "manual_presence_stream_url"
         const val KEY_MANUAL_LARGE_IMAGE = "manual_presence_large_image"
